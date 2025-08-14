@@ -1,0 +1,78 @@
+@startuml
+title Search by Text (Full Workflow • detect_object required)
+
+start
+
+partition "Prepare Queries" {
+  :user_text (input);
+  :q_norm = normalize_text(user_text);
+  :rewrites = generate_rewrites(q_norm)\n- clarified (≤20 words)\n- keywords (bag of terms)\n(rules: keep constraints,\nno new entities/numbers);
+  :QUERY_SET = build_query_set(q_norm, rewrites)\n[original → clarified? → keywords?];
+}
+
+partition "Retrieve per Query" {
+  while (More queries in QUERY_SET?) is (yes)
+    :q_i = next query;
+    :emb_i = get_text_embedding(q_i);
+    :raw_i = Chroma.text.query(emb_i,\nN = n_per_list=100,\ninclude metadatas+distances);
+    :cap_hits[i] = to_dataframe(raw_i)\n-> (item_id, file_hash,\nclass_name, file_path,\nscore, rank, source_query);
+  endwhile (no)
+}
+
+if (Any cap_hits?) then (yes)
+  partition "Fuse & Collapse" {
+    :fused = rrf_fuse(cap_hits, k=60)\n-> (item_id, file_hash,\nfile_path, fused_score, fused_rank);
+    :candidates = collapse_to_unique_images(fused)\nGroup by file_hash (fallback: file_path)\nPrefer class_name == "whole_image";
+  }
+
+  if (candidates empty?) then (yes)
+    :return [];
+    stop
+  else (no)
+    partition "Detection (Required)" {
+      :localized_list = [];
+      :semantic_only_list = [];
+      while (Unprocessed candidates?) is (yes)
+        :c = next candidate (file_path,\nfused_rank/score, is_full_image);
+        :boxes = detect_object(c.file_path, q_norm)\n-> list of (bbox, confidence);
+        if (boxes found?) then (yes)
+          :top_box = max_conf(boxes);
+          :localized_list += (image_path,\nfile_hash, fused_rank/score,\nbbox=top_box.bbox, detect_conf=top_box.conf);
+        else (no)
+          :semantic_only_list += (image_path,\nfile_hash, fused_rank/score);
+        endif
+      endwhile (no)
+      :Return (localized_list, semantic_only_list);
+    }
+
+    partition "Rank & Materialize" {
+      :sort LOCALIZED by (fused_rank asc,\n detect_conf desc);
+      :sort SEMANTIC_ONLY by (fused_rank asc);
+      :combined = LOCALIZED ++ SEMANTIC_ONLY;
+      :combined = de-dup per image_path\n(keep best bbox/score);
+      :final_rows = head(combined, Top-K=20);
+      :Display results\n- draw bbox for LOCALIZED\n- mark others \"not_localized\"\n- show why_matched (signals, ranks, scores);
+    }
+    stop
+  endif
+else (no)
+  :return [];
+  stop
+endif
+
+legend left
+Parameters:
+- n_per_list = 100 (per-query retrieval)
+- RRF k = 60
+- Top-K = 20
+Rules:
+- Always keep original query (q_norm).
+- ≤2 rewrites; do not add new numbers/entities.
+- Collapse by file_hash (fallback: file_path); prefer full-image entries.
+Detection:
+- detect_object(image_path, q_norm) → [(bbox, confidence)]
+- If boxes: LOCALIZED; else: SEMANTIC_ONLY
+- Output of detection step: (localized_list, semantic_only_list)
+endlegend
+
+@enduml
