@@ -26,9 +26,9 @@ state = WorkflowState(
     file_path=file_path,
     collect_exif=collect_exif,
     img_meta={
+        "file_path": file_path,
         "file_hash": file_hash,
         "phash": phash,
-        "file_path": file_path,
         "pipeline_version": pipeline_version,
         "caption_model_version": caption_model_version,
     })

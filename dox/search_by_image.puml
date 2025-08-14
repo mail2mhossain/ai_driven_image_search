@@ -1,0 +1,40 @@
+@startuml
+title Search by Image 
+
+start
+:load_image();
+:detect_top_m(M);
+
+if (objects selected?) then (yes)
+  :make_visual_embeddings(full + M crops);
+  note: q_vis_full, q_vis_objs
+else (no)
+  :make_visual_embeddings(full only);
+  note right: q_vis_full
+endif
+
+:caption = get_caption();
+note: Full Image Only
+:query = short_query_from_caption(caption);
+:q_txt = get_text_embedding(query);
+
+:visual_dfs = search_visual_lists(q_vis_full, q_vis_objs);
+:text_df = search_text_list(q_txt);
+
+:vis_best = best_rank_per_item(visual_dfs);
+:fused_scores = rrf_fuse(vis_best, text_df, k);
+
+:final_df = finalize_results(fused_scores,\nvisual_dfs, text_df, TOP_K);
+:print_results_table(final_df);
+
+stop
+
+legend left
+Knobs:
+- M: top objects (e.g., 3)
+- N_VISUAL / N_TEXT: per-list hits
+- SIM_THR_IMG / SIM_THR_TXT: thresholds
+- k: RRF parameter (e.g., 60)
+- TOP_K: final results to show
+endlegend
+@enduml
