@@ -23,4 +23,4 @@ pip install bitsandbytes sentence-transformers python-decouple sentencepiece
 pip install langchain langchain-core langchain-openai langchain_community langchain-ollama langchain-experimental langgraph
 pip install python-decouple pydantic tiktoken
 
-
+pip install PyQt5
