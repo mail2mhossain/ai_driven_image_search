@@ -1,0 +1,23 @@
+@startuml
+title Embed & Index Workflow
+
+
+  start
+
+  :GUARD_REINDEX;
+  :LOAD_EXIF;
+  :EMBED_WHOLE_IMAGE;
+  :OBJECT_DETECTION;
+
+  if (continue_embedding?) then (yes)
+    repeat
+      :OBJECT_EMBEDDING;
+    repeat while (continue_embedding?)
+    :FINALIZE_IMAGE;
+    stop
+  else (no)
+    :FINALIZE_IMAGE;
+    stop
+  endif
+
+@enduml

@@ -1,0 +1,8 @@
+GUARD_REINDEX = "guard_reindex"
+LOAD_EXIF = "load_exif"
+EMBED_WHOLE_IMAGE = "embed_whole_image"
+OBJECT_DETECTION = "object_detection"
+PREPARE_OBJECTS = "prepare_objects"
+EMBED_OBJECTS_MAP = "embed_objects_map"
+OBJECT_EMBEDDING = "object_embedding"
+FINALIZE_IMAGE = "finalize_image"

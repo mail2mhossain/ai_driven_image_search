@@ -1,0 +1,91 @@
+@startuml
+title Sequence: Embed & Index (Whole + Objects) with Captioner, Embedders, Chroma, ImageCatalog
+autonumber
+
+actor Ingestion as Client
+participant "LangGraph Orchestrator\n(Workflow)" as WF
+participant "Image Loader\n(PIL/ImageIO)" as IO
+participant "Captioner\n(get_caption / moondream)" as CAP
+participant "Image Embedder\n(get_image_embedding)" as IEMB
+participant "Text Embedder\n(get_text_embedding)" as TEMB
+participant "Object Detector\n(extract_bounding_boxes)" as DET
+database "ChromaDB\n(ChromaDBManager / chroma)" as CHR
+database "ImageCatalog" as CAT
+
+== Whole Image Path ==
+Client -> WF: start(file_path, img_meta)
+WF -> IO: load(file_path) / convert("RGB")
+IO --> WF: image_rgb
+
+WF -> CAP: caption(image_rgb)
+CAP --> WF: caption_full
+
+WF -> IEMB: embed_image(image_rgb)
+IEMB --> WF: image_vec_full
+
+WF -> TEMB: embed_text(caption_full)
+TEMB --> WF: text_vec_full
+
+note right of WF
+item_id = file_hash::full
+metadata:
+- class_name = "whole_image"
+- bbox_abs = None
+- bbox_rel = None
+- yolo_conf = None
+- + all img_meta
+end note
+
+WF -> CHR: add_item(item_id, image_vec_full,\ntext_vec_full, metadata)
+CHR --> WF: ack
+
+== Object Detection ==
+WF -> DET: extract_bounding_boxes(image_rgb)
+DET --> WF: crops[], boxes_abs[], boxes_rel[],\nclasses[], confidences[], (W,H)
+
+alt At least one object found
+  loop for each object i in detections
+    par (fan-out / can run in parallel)
+      note over WF
+      Build object payload:
+      - cropped_image = crops[i] (BGR→RGB→PIL)
+      - bbox_abs = boxes_abs[i]
+      - bbox_rel = boxes_rel[i]
+      - class_name = classes[i]
+      - confidence = confidences[i]
+      - image_size_wh = (W,H)
+      - i, img_meta
+      end note
+
+      WF -> CAP: caption(cropped_image_i)  # if available
+      CAP --> WF: caption_i
+
+      WF -> IEMB: embed_image(cropped_image_i)
+      IEMB --> WF: image_vec_i
+
+      WF -> TEMB: embed_text(caption_i)
+      TEMB --> WF: text_vec_i
+
+      note right of WF
+      item_id = file_hash::obj::i
+      metadata:
+      - class_name, yolo_conf
+      - bbox_abs, bbox_rel
+      - width=W, height=H
+      - + all img_meta
+      end note
+
+      WF -> CHR: add_item(item_id, image_vec_i,\ntext_vec_i, metadata)
+      CHR --> WF: ack
+    end par
+  end loop
+else No objects
+  WF -> WF: skip object embedding
+end
+
+== Finalization ==
+WF -> CAT: catalog_insert(file_hash, phash_hex,\nmodel_version, file_path, width, height,\nstatus="indexed", canonical_of=None, notes=None)
+CAT --> WF: ack
+
+WF -> Client: done (END)
+@enduml

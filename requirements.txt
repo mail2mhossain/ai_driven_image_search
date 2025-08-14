@@ -1,0 +1,26 @@
+conda create --prefix D:\\conda_env\\multi_media Python=3.11 -y
+
+conda activate D:\conda_env\multi_media 
+
+pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121
+
+
+pip install scenedetect opencv-python  
+pip install scikit-image Pillow
+pip install chromadb imutils pandas
+
+
+pip install git+https://github.com/openai/CLIP.git
+
+
+pip install PyQt5 ultralytics
+pip install diffusers transformers accelerate
+pip install einops pyvips-binary pyvips
+
+pip install fastapi uvicorn python-multipart pillow
+
+pip install bitsandbytes sentence-transformers python-decouple sentencepiece
+pip install langchain langchain-core langchain-openai langchain_community langchain-ollama langchain-experimental langgraph
+pip install python-decouple pydantic tiktoken
+
+
