@@ -18,7 +18,9 @@ def embed_object(state: EachObjectState) -> EachObjectState:
     image_embedding = gen.get_image_embedding(state["cropped_image"])
     text_embedding  = gen.get_text_embedding(caption or "")
 
-    print(f"..... Caption of object {state['i']}: {caption}\n")
+    gen.cleanup_memory()
+
+    # print(f"..... Caption of object {state['i']}: {caption}\n")
 
     file_hash = state["img_meta"]["file_hash"]
     item_id = f"{file_hash}::obj::{state['i']}"

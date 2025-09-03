@@ -104,36 +104,43 @@ def embed_and_search(queries: List[str], n_per_list: int) -> List[pd.DataFrame]:
         emb = get_text_embedding(q)
 
         # Call the manager's low-level query to preserve metadatas incl. file_path
-        raw = _CHROMA._query(
-            collection=_CHROMA.get_text_collection(),
+        # raw = _CHROMA._query(
+        #     collection=_CHROMA.get_text_collection(),
+        #     query_embedding=emb,
+        #     n_results=n_per_list,
+        #     where=None,
+        # )
+        
+        # ids = raw.get("ids", [[]])[0] if raw.get("ids") else []
+        # metas = raw.get("metadatas", [[]])[0] if raw.get("metadatas") else []
+        # dists = raw.get("distances", [[]])[0] if raw.get("distances") else []
+
+        # # Turn into DataFrame with a similarity score (cosine)
+        # rows = []
+        # for _id, meta, dist in zip(ids, metas, dists):
+        #     # score in [0..1], higher is better
+        #     score = _CHROMA._score_from_distance(dist)
+        #     rows.append({
+        #         "item_id": _id,
+        #         "file_hash": meta.get("file_hash"),
+        #         "class_name": meta.get("class_name"),
+        #         "file_path": meta.get("file_path"),
+        #         "score": float(score),
+        #         "source_query": q,
+        #     })
+
+        # df = pd.DataFrame(rows)
+       
+        df = _CHROMA.search_similar_text(
             query_embedding=emb,
-            n_results=n_per_list,
-            where=None,
         )
-        ids = raw.get("ids", [[]])[0] if raw.get("ids") else []
-        metas = raw.get("metadatas", [[]])[0] if raw.get("metadatas") else []
-        dists = raw.get("distances", [[]])[0] if raw.get("distances") else []
 
-        # Turn into DataFrame with a similarity score (cosine)
-        rows = []
-        for _id, meta, dist in zip(ids, metas, dists):
-            # score in [0..1], higher is better
-            score = _CHROMA._score_from_distance(dist)
-            rows.append({
-                "item_id": _id,
-                "file_hash": meta.get("file_hash"),
-                "class_name": meta.get("class_name"),
-                "file_path": meta.get("file_path"),
-                "score": float(score),
-                "source_query": q,
-            })
-
-        df = pd.DataFrame(rows)
+        print(df)
         if not df.empty:
             # rank within this list by score desc (1,2,3,...)
             df = df.sort_values("score", ascending=False).reset_index(drop=True)
             df["fused_rank"] = (df.index + 1).astype(int)
-        results.append(df)
+            results.append(df)
 
     return results
 
@@ -377,6 +384,7 @@ def rank_and_materialize(
 def search_by_text(
     user_text: str,
     top_k: int = 20,
+    report=None
 ) -> List[Dict[str, Any]]:
     """
     Runs the full workflow and returns final rows (dicts) ready for display.
@@ -388,44 +396,66 @@ def search_by_text(
                    bbox is (x1,y1,x2,y2), confidence is float
                    If None, detection is skipped (semantic-only results).
     """
+    if report is None:
+        report = lambda *args, **kwargs: None
+
+    TOTAL_STEPS = 8
+
     # 1) Normalize original text
     print("Step 1: Normalize original text")
+    report(step=1, total=TOTAL_STEPS, message="Step 1: Normalize original text")
     q_norm = normalize_text(user_text)
 
     # 2) Make up to 2 rewrites (short & diverse). We'll pick the best 1–2.
     print("Step 2: Make up to 2 rewrites (short & diverse). We'll pick the best 1–2.")
+    report(step=2, total=TOTAL_STEPS, message="Step 2: Make up to 2 rewrites (short & diverse). We'll pick the best 1–2.")
     rewrites = generate_rewrites(q_norm)
-    print(f"Generated rewrites: {rewrites}")
+    # print(f"Generated rewrites: {rewrites}")
 
     # 3) Build QUERY_SET = [original + (optional) rewrites]
     print("Step 3: Build QUERY_SET = [original + (optional) rewrites]")
+    report(step=3, total=TOTAL_STEPS, message="Step 3: Build QUERY_SET = [original + (optional) rewrites]")
     query_set = build_query_set(q_norm, rewrites)
 
     # 4) For each query: embed and search caption/text index (N=100 each)
     print("Step 4: For each query: embed and search caption/text index (N=100 each)")
+    report(step=4, total=TOTAL_STEPS, message="Step 4: For each query: embed and search caption/text index (N=100 each)")
     cap_hit_lists = embed_and_search(query_set, n_per_list=100)
+
+    if not cap_hit_lists:
+        report(step=4, total=TOTAL_STEPS, message="Step 4: For each query: embed and search caption/text index (N=100 each)", done=True)
+        return []
 
     # 5) Fuse caption lists via Reciprocal Rank Fusion (RRF)
     print("Step 5: Fuse caption lists via Reciprocal Rank Fusion (RRF)")
+    report(step=5, total=TOTAL_STEPS, message="Step 5: Fuse caption lists via Reciprocal Rank Fusion (RRF)")
     cap_fused = rrf_fuse(cap_hit_lists, k=60)
 
+    if cap_fused.empty:
+        report(step=5, total=TOTAL_STEPS, message="Step 5: Fuse caption lists via Reciprocal Rank Fusion (RRF)", done=True)
+        return []
     # 6) Collapse to unique images; prefer full-image entries
     print("Step 6: Collapse to unique images; prefer full-image entries")
+    report(step=6, total=TOTAL_STEPS, message="Step 6: Collapse to unique images; prefer full-image entries")
     candidates = collapse_to_unique_images(cap_fused)
 
     # 7) If no candidates, done
     if not candidates:
+        report(step=6, total=TOTAL_STEPS, message="Step 6: Collapse to unique images; prefer full-image entries", done=True)
         return []
 
     # 8) Run detection on candidates
     print("Step 7: Run detection on candidates")
+    report(step=7, total=TOTAL_STEPS, message="Step 7: Run detection on candidates")
     localized, semantic_only = detect_on_candidates(candidates, q_norm)
 
     # 9) Sort, combine, dedup, take Top-K, and explain why
     print("Step 8: Sort, combine, dedup, take Top-K, and explain why")
+    report(step=8, total=TOTAL_STEPS, message="Step 8: Sort, combine, dedup, take Top-K, and explain why")
     final_rows = rank_and_materialize(localized, semantic_only, top_k=top_k)
+    report(step=8, total=TOTAL_STEPS, message="Step 8: Sort, combine, dedup, take Top-K, and explain why", done=True)
 
-    return final_rows
+    return final_rows, rewrites
 
 
 # -----------------------------

@@ -1,10 +1,11 @@
 
-conda create --prefix Z:\\conda_env\\ai_blog_writer Python=3.11 -y && conda activate Z:\conda_env\ai_blog_writer
+conda create --prefix D:\\conda_env\\multi_media Python=3.11 -y && conda activate D:\conda_env\multi_media 
+
 
 
 ### Install requirements:
 ```bash
-pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cu126
 
 pip install git+https://github.com/huggingface/transformers
 
@@ -17,10 +18,10 @@ pip install -r requirements.txt
 
 ### To remove the environment when done:
 ```bash
-conda remove --name ai_blog_writer --all
+conda remove --name multi_media --all
 ```
 
 ### Run the App:
 ```bash
-streamlit run app.py
+streamlit run web_app.py
 ```

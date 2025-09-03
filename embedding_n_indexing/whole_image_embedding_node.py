@@ -1,6 +1,6 @@
 from PIL import Image, ExifTags
 from langgraph.types import Command
-from embedding_n_indexing.embedding_generator import get_image_embedding, get_text_embedding
+from embedding_n_indexing.embedding_generator import get_image_embedding, get_text_embedding, cleanup_memory
 from embedding_n_indexing.moondream_adapter import get_caption
 from vector_manager.chromadb_manager import ChromaDBManager
 from embedding_n_indexing.work_flow_state import WorkflowState
@@ -15,6 +15,8 @@ def embed_whole_image(state: WorkflowState) -> Command:
     caption = get_caption(image_bytes)
     image_embedding = get_image_embedding(image_bytes)
     text_embedding = get_text_embedding(caption)
+
+    cleanup_memory()
 
     print(f"..... Caption of whole image: {caption}\n")
     item_id = f'{meta["file_hash"]}::full'

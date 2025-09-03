@@ -5,7 +5,7 @@ import sys
 from typing import List, Dict, Optional, Tuple
 
 from PyQt5 import QtCore, QtGui, QtWidgets
-
+from embedding_n_indexing.execute_workflow import process_images
 
 # -----------------------------
 # Image viewer (draws bbox)
@@ -266,46 +266,52 @@ class SearchByImageTab(QtWidgets.QWidget):
 # Embedding & Indexing Tab (UI only)
 # -----------------------------
 class IndexingTab(QtWidgets.QWidget):
-    """
-    UI for folder selection and "Process".
-    Emits: processRequested(str) with the folder path.
-    Backend should handle traversal + progress, and call:
-      - update_progress(max_value, value)
-      - log_message(text)
-      - done()
-    """
     processRequested = QtCore.pyqtSignal(str)
+    cancelRequested  = QtCore.pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
-
         self.folder_edit = QtWidgets.QLineEdit()
         self.folder_edit.setPlaceholderText("Pick a folder that contains images…")
         self.folder_edit.setReadOnly(True)
 
-        self.browse_btn = QtWidgets.QPushButton("Browse…")
-        self.browse_btn.clicked.connect(self._pick_folder)
-
+        self.browse_btn  = QtWidgets.QPushButton("Browse…")
         self.process_btn = QtWidgets.QPushButton("Process")
+        self.cancel_btn  = QtWidgets.QPushButton("Cancel")
+        self.cancel_btn.setEnabled(False)
+
+        self.browse_btn.clicked.connect(self._pick_folder)
         self.process_btn.clicked.connect(self._emit_process)
+        self.cancel_btn.clicked.connect(lambda: self.cancelRequested.emit())
 
         self.progress = QtWidgets.QProgressBar()
         self.progress.setMinimum(0)
         self.progress.setValue(0)
+        self.progress.setTextVisible(True)  # show % by default
+
+        # NEW: shows the file currently being processed
+        self.current_file_label = QtWidgets.QLabel("Ready.")
+        self.current_file_label.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
 
         self.log = QtWidgets.QPlainTextEdit()
         self.log.setReadOnly(True)
 
-        # Layout
         row = QtWidgets.QHBoxLayout()
         row.addWidget(self.folder_edit, 1)
         row.addWidget(self.browse_btn)
         row.addWidget(self.process_btn)
+        row.addWidget(self.cancel_btn)
 
         main = QtWidgets.QVBoxLayout(self)
         main.addLayout(row)
         main.addWidget(self.progress)
+        main.addWidget(self.current_file_label)   # <-- NEW
         main.addWidget(self.log, 1)
+
+    def set_busy(self, running: bool):
+        self.process_btn.setEnabled(not running)
+        self.cancel_btn.setEnabled(running)
+        self.browse_btn.setEnabled(not running)
 
     def _pick_folder(self):
         path = QtWidgets.QFileDialog.getExistingDirectory(self, "Choose Folder")
@@ -322,10 +328,27 @@ class IndexingTab(QtWidgets.QWidget):
             return
         self.processRequested.emit(folder)
 
-    # --- Methods backend can call to update UI ---
-    def update_progress(self, maximum: int, value: int):
+    # UPDATED: include current_path
+    def update_progress(self, maximum: int, value: int, current_path: str = ""):
         self.progress.setMaximum(maximum)
         self.progress.setValue(value)
+
+        # show "%p% (v/m)" + keep file name separate in the label
+        self.progress.setFormat("%p%  (%v/%m)")
+
+        print(f"Processing {value}/{maximum}: {current_path}")
+
+        if current_path:
+            base = os.path.basename(current_path)
+            self.current_file_label.setText(f"Processing {value}/{maximum}: {base}")
+            self.current_file_label.setToolTip(current_path)
+        else:
+            # starting state or reset
+            if maximum == 0:
+                self.current_file_label.setText("Ready.")
+            else:
+                self.current_file_label.setText(f"0/{maximum} files")
+
         QtWidgets.QApplication.processEvents()
 
     def log_message(self, text: str):
@@ -334,77 +357,123 @@ class IndexingTab(QtWidgets.QWidget):
 
     def done(self, message: str = "Processing complete!"):
         QtWidgets.QMessageBox.information(self, "Done", message)
+        self.current_file_label.setText("Ready.")
+
+
+class IndexWorker(QtCore.QObject):
+    started    = QtCore.pyqtSignal(int)                 # total
+    progressed = QtCore.pyqtSignal(int, int, str)       # done, total, path
+    logged     = QtCore.pyqtSignal(str)
+    finished   = QtCore.pyqtSignal()
+    cancelled  = QtCore.pyqtSignal()
+
+    def __init__(self, folder_path: str):
+        super().__init__()
+        self.folder_path = folder_path
+        self._cancelled = False
+
+    @QtCore.pyqtSlot()
+    def run(self):
+        process_images(
+            self.folder_path,
+            on_start    = lambda total: self.started.emit(total),
+            on_progress = lambda done, total, fp: self.progressed.emit(done, total, fp),
+            on_log      = lambda msg: self.logged.emit(msg),
+            on_done     = lambda: self.finished.emit(),
+            on_cancel   = lambda: self.cancelled.emit(),
+            should_cancel = lambda: self._cancelled
+        )
+
+    @QtCore.pyqtSlot()
+    def request_cancel(self):
+        self._cancelled = True
 
 
 # -----------------------------
-# Main window (UI wiring only)
+# Main window 
 # -----------------------------
 class MainWindow(QtWidgets.QMainWindow):
-    """
-    Builds the 3-tab UI and exposes the tab widgets so you can connect signals
-    to your real backend functions from here (or externally).
-    """
     def __init__(self):
         super().__init__()
         self.setWindowTitle("AI-Driven Image Search")
-        self.resize(1000, 650)
-
-        self.text_tab = SearchByTextTab()
+        
+        self.text_tab  = SearchByTextTab()
         self.image_tab = SearchByImageTab()
         self.index_tab = IndexingTab()
 
         tabs = QtWidgets.QTabWidget()
-        tabs.addTab(self.text_tab, "Search By Text")
+        tabs.addTab(self.text_tab,  "Search By Text")
         tabs.addTab(self.image_tab, "Search By Image")
-        tabs.addTab(self.index_tab, "Embedding & Indexing")
+        tabs.addTab(self.index_tab, "Embedding && Indexing")
         self.setCentralWidget(tabs)
 
-        # Default "not connected" handlers so buttons do something user-friendly
-        self.text_tab.searchRequested.connect(self._not_connected_text)
-        self.image_tab.searchRequested.connect(self._not_connected_image)
-        self.index_tab.processRequested.connect(self._not_connected_process)
+        # Start indexing
+        self.index_tab.processRequested.connect(self._start_indexing_worker)
+        # Cancel request
+        self.index_tab.cancelRequested.connect(self._cancel_indexing_worker)
 
-        # Optional: minimal dark-ish palette
-        # self._apply_basic_palette()
+    def _on_index_started(self, total: int):
+        # no current file yet
+        self.index_tab.update_progress(total, 0, "")
 
-    # --- Replace these connections with your real backend wiring ---
-    def _not_connected_text(self, query: str):
-        QtWidgets.QMessageBox.information(
-            self, "Search By Text",
-            "No backend connected.\n\n"
-            "Connect: text_tab.searchRequested.connect(your_search_by_text)\n"
-            "Then call: text_tab.set_results([...])"
-        )
+    def _on_index_progress(self, done: int, total: int, fp: str):   
+        # pass the current file path so the label shows it
+        print(f"Processing {done}/{total}: {fp}")
+        self.index_tab.update_progress(total, done, fp)
 
-    def _not_connected_image(self, path: str):
-        QtWidgets.QMessageBox.information(
-            self, "Search By Image",
-            "No backend connected.\n\n"
-            "Connect: image_tab.searchRequested.connect(your_search_by_image)\n"
-            "Then call: image_tab.set_results([...])"
-        )
+    def _on_index_log(self, msg: str):
+        self.index_tab.log_message(msg)
 
-    def _not_connected_process(self, folder: str):
-        QtWidgets.QMessageBox.information(
-            self, "Embedding & Indexing",
-            "No backend connected.\n\n"
-            "Connect: index_tab.processRequested.connect(your_process_folder)\n"
-            "During processing, call:\n"
-            "  index_tab.update_progress(max, value)\n"
-            "  index_tab.log_message('...')\n"
-            "Finish with: index_tab.done()"
-        )
+    def _start_indexing_worker(self, folder: str):
+        self.index_tab.log.clear()
+        self.index_tab.update_progress(0, 0)
+        self.index_tab.set_busy(True)
 
-    def _apply_basic_palette(self):
-        palette = self.palette()
-        palette.setColor(QtGui.QPalette.Window, QtGui.QColor("#121212"))
-        palette.setColor(QtGui.QPalette.Base, QtGui.QColor("#1e1e1e"))
-        palette.setColor(QtGui.QPalette.AlternateBase, QtGui.QColor("#2a2a2a"))
-        palette.setColor(QtGui.QPalette.Text, QtGui.QColor("#e0e0e0"))
-        palette.setColor(QtGui.QPalette.WindowText, QtGui.QColor("#e0e0e0"))
-        palette.setColor(QtGui.QPalette.Button, QtGui.QColor("#2a2a2a"))
-        palette.setColor(QtGui.QPalette.ButtonText, QtGui.QColor("#e0e0e0"))
-        self.setPalette(palette)
+        self._index_thread = QtCore.QThread(self)
+        self._index_worker = IndexWorker(folder)
+        self._index_worker.moveToThread(self._index_thread)
+
+        # Wire signals
+        self._index_thread.started.connect(self._index_worker.run)
+        self._index_worker.started.connect(self._on_index_started)
+        self._index_worker.progressed.connect(self._on_index_progress)
+        self._index_worker.logged.connect(self.index_tab.log_message)
+
+        # Finish OK
+        self._index_worker.finished.connect(self._finish_indexing_ok)
+        # Finish via cancel
+        self._index_worker.cancelled.connect(self._finish_indexing_canceled)
+
+        self._index_thread.start()
+
+    def _cancel_indexing_worker(self):
+        if hasattr(self, "_index_worker") and self._index_worker:
+            # Grey out the cancel button immediately
+            self.index_tab.cancel_btn.setEnabled(False)
+            self.index_tab.log_message("Cancel requested…")
+            self._index_worker.request_cancel()
+
+    def _cleanup_indexing(self):
+        # Common cleanup for both cases
+        try:
+            self._index_thread.quit()
+            self._index_thread.wait()
+        except Exception:
+            pass
+        if hasattr(self, "_index_worker") and self._index_worker:
+            self._index_worker.deleteLater()
+        if hasattr(self, "_index_thread") and self._index_thread:
+            self._index_thread.deleteLater()
+        self.index_tab.set_busy(False)
+
+    def _finish_indexing_ok(self):
+        self.index_tab.done("Processing complete!")
+        self._cleanup_indexing()
+
+    def _finish_indexing_canceled(self):
+        self.index_tab.done("Processing canceled.")
+        self._cleanup_indexing()
+
 
 
 # -----------------------------
@@ -413,7 +482,7 @@ class MainWindow(QtWidgets.QMainWindow):
 def main():
     app = QtWidgets.QApplication(sys.argv)
     win = MainWindow()
-    win.show()
+    win.showMaximized()
     sys.exit(app.exec_())
 
 

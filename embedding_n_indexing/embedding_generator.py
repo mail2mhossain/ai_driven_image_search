@@ -1,13 +1,14 @@
+import gc
 import numpy as np
 import torch.nn.functional as F
 from PIL import Image
 import torch
 from transformers import AutoImageProcessor, AutoModel
-from transformers import AutoTokenizer, TextIteratorStreamer, AutoModelForCausalLM
 from sentence_transformers import SentenceTransformer
 
+
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
-MODEL_NAME = "facebook/dinov2-giant"
+MODEL_NAME = "facebook/dinov2-giant"   
 model = AutoModel.from_pretrained(MODEL_NAME).to(DEVICE)
 processor = AutoImageProcessor.from_pretrained(MODEL_NAME)
 
@@ -17,7 +18,6 @@ text_embedding_model = SentenceTransformer(
 )
 
 def get_image_embedding(image_bytes: bytes):
-    # image = Image.open(image_bytes).convert("RGB")
     inputs = processor(
         images=image_bytes, 
         return_tensors="pt",
@@ -44,6 +44,7 @@ def get_image_embedding(image_bytes: bytes):
             raise ValueError("Model returned no usable embeddings")
     
     embedding = embedding.cpu().numpy().tolist()
+    cleanup_memory()
     return embedding
 
 
@@ -58,4 +59,15 @@ def get_text_embedding(text: str) :
         embedding = embedding.tolist()
     elif hasattr(embedding, 'numpy'):  # Handle PyTorch tensors if any
         embedding = embedding.numpy().tolist()
+    
+    cleanup_memory()
     return embedding
+
+def cleanup_memory():
+    """Force memory cleanup"""
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+# if __name__ == "__main__":
+#     image = Image.open("event_76.png")

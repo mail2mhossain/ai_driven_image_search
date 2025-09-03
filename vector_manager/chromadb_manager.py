@@ -254,7 +254,7 @@ class ChromaDBManager:
     def _results_to_df(self, results: Dict[str, Any], top_k: int, min_score: float, source: str) -> pd.DataFrame:
         ids, metas, dists = self._safe_results(results)
         if not ids:
-            return pd.DataFrame(columns=["item_id", "file_hash", "class_name", "bbox_abs", "bbox_rel",
+            return pd.DataFrame(columns=["item_id", "file_hash", "file_path", "class_name", "bbox_abs", "bbox_rel",
                                          "yolo_conf", "timeline", "index_time", "score", "source"])
         rows = []
         for _id, meta, dist in zip(ids, metas, dists):
@@ -264,6 +264,7 @@ class ChromaDBManager:
             rows.append({
                 "item_id": _id,
                 "file_hash": meta.get("file_hash"),
+                "file_path": meta.get("file_path"),
                 "class_name": meta.get("class_name"),
                 "bbox_abs": meta.get("bbox_abs"),
                 "bbox_rel": meta.get("bbox_rel"),
@@ -274,7 +275,7 @@ class ChromaDBManager:
                 "source": source,
             })
         if not rows:
-            return pd.DataFrame(columns=["item_id", "file_hash", "class_name", "bbox_abs", "bbox_rel",
+            return pd.DataFrame(columns=["item_id", "file_hash", "file_path", "class_name", "bbox_abs", "bbox_rel",
                                          "yolo_conf", "timeline", "index_time", "score", "source"])
         df = pd.DataFrame(rows).sort_values("score", ascending=False).head(top_k)
         return df

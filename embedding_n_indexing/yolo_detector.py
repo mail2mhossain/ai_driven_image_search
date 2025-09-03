@@ -69,7 +69,7 @@ def extract_bounding_boxes(
 
         # Crop the image using the bounding box coordinates
         cropped_img = image.crop((x1, y1, x2, y2)).copy()
-        cropped_img.save(f"crop_{i}.png")
+        # cropped_img.save(f"crop_{i}.png")
         crops.append(cropped_img)
 
 

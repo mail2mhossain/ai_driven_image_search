@@ -24,3 +24,9 @@ def get_caption(image_bytes):
     results = model.caption(image_bytes)
     caption = results["caption"]
     return caption
+
+
+if __name__ == "__main__":
+    image_file = "event_76.png"
+    image = Image.open(image_file)
+    print(get_caption(image))
