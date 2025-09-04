@@ -1,5 +1,5 @@
 
-conda create --prefix D:\\conda_env\\multi_media Python=3.11 -y && conda activate D:\conda_env\multi_media 
+conda create --prefix D:\\conda_env\\ai_image_search Python=3.11 -y && conda activate D:\conda_env\ai_image_search 
 
 
 
@@ -18,7 +18,7 @@ pip install -r requirements.txt
 
 ### To remove the environment when done:
 ```bash
-conda remove --name multi_media --all
+conda remove --name ai_image_search --all
 ```
 
 ### Run the App:
