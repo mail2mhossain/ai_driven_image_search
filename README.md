@@ -1,3 +1,4 @@
+Discover how to create a hybrid AI image search system that integrates object detection, visual embedding, and semantic search to deliver fast, accurate, and privacy-conscious results.
 
 conda create --prefix D:\\conda_env\\ai_image_search Python=3.11 -y && conda activate D:\conda_env\ai_image_search 
 
