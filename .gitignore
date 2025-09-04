@@ -5,6 +5,7 @@ __pycache__/
 
 config.yaml
 data_folder/
+dox/
 chroma_db/
 
 # C extensions
