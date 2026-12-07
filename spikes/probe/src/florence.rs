@@ -39,6 +39,9 @@ fn open(env: &Environment, path: &str, provider: &str, dims: &[(&str, i64)], thr
         let dml = ep::DirectML::default().with_performance_preference(ep::directml::PerformancePreference::HighPerformance).build().error_on_failure();
         b = e(b.with_execution_providers([dml]))?;
     }
+    if provider == "cuda" {
+        b = e(b.with_execution_providers([ep::CUDA::default().build().error_on_failure()]))?;
+    }
     e(b.commit_from_file(path)).with_context(|| format!("load {path}"))
 }
 
@@ -69,6 +72,8 @@ fn main() -> Result<()> {
     let (dll, dir, image_path, task) = (&a[0], &a[1], &a[2], a[3].as_str());
     let (mut text, mut vis_ep, mut rest_ep, mut max_new, mut suffix) = (String::new(), "dml".to_string(), "cpu".to_string(), 128usize, "_fp16".to_string());
     let mut dec = String::new();
+    // --past-file: steps after the first use this separate "with past" decoder (no merged If node).
+    let (mut past_file, mut enc_ep, mut dec_ep) = (String::new(), String::new(), String::new());
     let (mut enc_file, mut dec_file, mut emb_file, mut threads) = (String::new(), String::new(), String::new(), 0usize);
     let mut i = 4;
     while i < a.len() {
@@ -85,11 +90,16 @@ fn main() -> Result<()> {
             "--dec-file" => dec_file = v,
             "--emb-file" => emb_file = v,
             "--threads" => threads = v.parse()?,
+            "--past-file" => past_file = v,
+            "--enc-ep" => enc_ep = v,
+            "--dec-ep" => dec_ep = v,
             x => bail!("unknown option {x}"),
         }
         i += 2;
     }
     let dec = dec.as_str();
+    let enc_ep = if enc_ep.is_empty() { rest_ep.clone() } else { enc_ep };
+    let dec_ep = if dec_ep.is_empty() { rest_ep.clone() } else { dec_ep };
     let prompt = match task {
         "caption" => "What does the image describe?".to_string(),
         "detailed" => "Describe in detail what is shown in the image.".to_string(),
@@ -105,8 +115,9 @@ fn main() -> Result<()> {
     let mut vision = open(&env, &format!("{dir}/onnx/vision_encoder{suffix}.onnx"), &vis_ep, &[("batch_size", 1), ("height", 768), ("width", 768)], threads)?;
     let pick = |given: &str, default: String| if given.is_empty() { format!("{dir}/onnx/{default}") } else { format!("{dir}/onnx/{given}") };
     let mut embed_s = open(&env, &pick(&emb_file, format!("embed_tokens{suffix}.onnx")), "cpu", &[], threads)?;
-    let mut encoder = open(&env, &pick(&enc_file, format!("encoder_model{suffix}.onnx")), &rest_ep, &[("batch_size", 1)], threads)?;
-    let mut decoder = open(&env, &pick(&dec_file, format!("decoder_model_merged{dec}{suffix}.onnx")), &rest_ep, &[("batch_size", 1)], threads)?;
+    let mut encoder = open(&env, &pick(&enc_file, format!("encoder_model{suffix}.onnx")), &enc_ep, &[("batch_size", 1)], threads)?;
+    let mut decoder = open(&env, &pick(&dec_file, format!("decoder_model_merged{dec}{suffix}.onnx")), &dec_ep, &[("batch_size", 1)], threads)?;
+    let mut decoder2 = if past_file.is_empty() { None } else { Some(open(&env, &format!("{dir}/onnx/{past_file}"), &dec_ep, &[("batch_size", 1)], threads)?) };
     let load_ms = t0.elapsed().as_millis();
     let tok = e(Tokenizer::from_file(format!("{dir}/tokenizer.json")))?;
 
@@ -153,8 +164,14 @@ fn main() -> Result<()> {
     // Greedy decoding with the cache. The first step runs without it.
     let in_names: Vec<String> = decoder.inputs().iter().map(|x| x.name().to_string()).collect();
     let out_names: Vec<String> = decoder.outputs().iter().map(|x| x.name().to_string()).collect();
+    let in_names2: Vec<String> = decoder2.as_ref().map(|d| d.inputs().iter().map(|x| x.name().to_string()).collect()).unwrap_or_default();
+    let out_names2: Vec<String> = decoder2.as_ref().map(|d| d.outputs().iter().map(|x| x.name().to_string()).collect()).unwrap_or_default();
+    // Cache entries of the first-step decoder; the "with past" decoder may name more inputs.
+    let mut all_past: Vec<String> = in_names.iter().chain(in_names2.iter()).filter(|x| x.starts_with("past_key_values")).cloned().collect();
+    all_past.sort();
+    all_past.dedup();
     let mut past: HashMap<String, Blob> = HashMap::new();
-    for name in in_names.iter().filter(|x| x.starts_with("past_key_values")) {
+    for name in all_past.iter() {
         past.insert(name.clone(), (vec![1, 12, 0, 64], Vec::new()));
     }
     // Values that never change during decoding are made once and passed by reference.
@@ -171,7 +188,9 @@ fn main() -> Result<()> {
         let ts = Instant::now();
         let emb = embed(&mut embed_s, &[last])?;
         let mut inputs: Inputs = Vec::new();
-        for name in &in_names {
+        let second = step > 0 && decoder2.is_some();
+        let (in_names, out_names) = if second { (&in_names2, &out_names2) } else { (&in_names, &out_names) };
+        for name in in_names {
             let v: SessionInputValue = match name.as_str() {
                 "inputs_embeds" => tensor(&emb)?,
                 "encoder_hidden_states" => enc_out_t.view().into(),
@@ -183,7 +202,7 @@ fn main() -> Result<()> {
             inputs.push((name.clone().into(), v));
         }
         let tr = Instant::now();
-        let out = decoder.run(inputs)?;
+        let out = if second { decoder2.as_mut().unwrap().run(inputs)? } else { decoder.run(inputs)? };
         run_ms += tr.elapsed().as_secs_f64() * 1000.0;
         let (sh, logits) = blob(&out["logits"])?;
         let vocab = sh[2];
@@ -204,7 +223,7 @@ fn main() -> Result<()> {
                 best = (k, v);
             }
         }
-        for name in &out_names {
+        for name in out_names {
             if let Some(rest) = name.strip_prefix("present") {
                 // With the cache on, the encoder entries come back empty: keep the first ones.
                 if step > 0 && rest.contains("encoder") {

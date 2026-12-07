@@ -3,7 +3,7 @@
 Started 2026-12-07. Machine: RTX 3050 Ti Laptop (4 GB), i7-11800H, 32 GB RAM, Windows 11.
 This file records what was measured. Anything not listed here is still unmeasured.
 
-Status: **part A done, apart from real iPhone HEIC files.** Done: runtime, DINOv2, RF-DETR Small, SigLIP 2 B/16 (image and
+Status: **part A done, apart from real iPhone HEIC files. Part B: local tests done (see the end of this file); the cloud provider check waits for the user's keys; Gemma image input and CUDA were run afterwards. Every local model now has a correct CPU path and a correct GPU path (last section).** Done: runtime, DINOv2, RF-DETR Small, SigLIP 2 B/16 (image and
 text towers), Florence-2-base (caption, text reading, grounding), Bengali keyword search, the
 350,000-item index, the Tauri window. BGE-M3, the Florence-2 decoder variants and SigLIP 2 So400m (both towers) are done too. HEIC decoding,
 photo decoding, load times and idle CPU timings are done as well. **Part A is complete except for
@@ -508,3 +508,260 @@ our own is needed.
 
 The tested files, with repository, commit, size, SHA-256, precision and where each runs, are
 listed in `models.toml` at the project root.
+
+# Part B: the optional pieces
+
+## Gemma 3 4B as the in-app language model (text only so far)
+
+`spikes/probe/src/llm.rs` runs Gemma 3 4B (4-bit ONNX, the files Dobhashi already uses:
+`embed_tokens_q4.onnx` 430 MB and `decoder_model_merged_q4.onnx` about 2.76 GB) on the CPU
+through the same `ort` setup, with greedy decoding and the key/value cache.
+
+| Measure | Value |
+|---|---|
+| Load (files already in the disk cache) | 7.3 s |
+| Memory of the process | about 2.7 GB |
+| Time to first token, 34 to 41 prompt tokens | 1.7 to 2.1 s |
+| Each further token | 225 to 285 ms |
+
+**Bengali query to English: 7 of 7 correct**, 2.5 to 4.9 s each. Examples: "ছাদে বসে থাকা একজন
+নারী" gave "A woman sitting on a rooftop."; "দুধ ভর্তি বাথটাবে শুয়ে থাকা নারী" gave "Woman
+lying in a milk-filled bathtub"; "সোনার কানের দুল" gave "Golden earrings".
+
+**Query to JSON filters (4 queries): usable, but slow.** Each took 15 to 20 s, because the
+instruction is about 110 tokens and the answer about 50. The year, month and place of "২০২৩
+সালের ডিসেম্বরে কক্সবাজারে সূর্যাস্তের ছবি" came out right (2023, 12, Cox's Bazar). Three
+flaws: the answer was wrapped in a Markdown code fence, "বিকাশ" was left untranslated in one
+answer, and "red car" was given kind "photo" although the query does not say so.
+
+Verdict per role:
+
+| Role | Gemma 3 4B on the CPU | Note |
+|---|---|---|
+| English version of a Bengali query | Works, 3 to 5 s | Too slow and too large (3.2 GB) to be the default for this one job; see the small translation model below |
+| Query understanding (dates, places, kind) | Works, 15 to 20 s | Only as an opt-in; dates and camera names are better parsed by rules first |
+| Captions, text reading, reranking | Works; about 19 s per caption, 9 to 15 s per yes/no | Too slow for bulk use; Bengali text worse than the dedicated reader. See below |
+
+Gemma is under Google's Gemma terms of use, not Apache or MIT. Those terms must be read before
+KorpusTech offers it for download inside the app.
+
+### Gemma with a photo in the prompt
+
+Run on request after the estimate (about 20 s per photo) had argued against it. The vision
+encoder is `onnx/vision_encoder_q4f16.onnx` from `onnx-community/gemma-3-4b-it-ONNX` (441 MB).
+The photo is squashed to 896 x 896, scaled to -1..1, and becomes 256 tokens that replace the
+`<image_soft_token>` placeholders in the prompt embeddings; the decoder stays on the CPU.
+
+| Step | CPU | DirectML |
+|---|---|---|
+| Vision encoder, one photo | 27 to 31 s | 1.1 s (2.6 s on the first photo) |
+| Decoder, 275 to 285 prompt tokens, to the first output token | 8.0 to 9.6 s | not tried (wrong output in Dobhashi) |
+| Each further token | 200 to 250 ms | |
+
+With the vision encoder on DirectML the output was the same as on the CPU apart from one
+word in a caption, so this file is usable there.
+
+| Task | Result | Time per photo (vision on DirectML) |
+|---|---|---|
+| One-sentence caption, 2 photos | Both accurate and more detailed than Florence-2's ("A lone figure runs down a rain-slicked, narrow alleyway in a dimly lit urban environment ...") | 18 to 21 s |
+| "Does this photo show a woman sitting on a rooftop? yes or no", 2 photos | Yes for the right photo, No for the other | 9 to 15 s |
+| Bengali text, large black on white (3 lines) | 2 lines exact, the year "১৪৩১" read as "১৪০৯" | 15 s |
+| Bengali text, smaller, on a green sign (6 lines) | 1 line exact; the others had wrong words ("বিকাশ পেমেন্ট" as "বিকাপ permitem", "২৫০" as "৮২0") | 23 s |
+
+So the estimate held: about 19 s per caption, which is about 11 days for 50,000 photos
+against 9 hours for Florence-2. The quality is good for captions and for yes/no matching. For
+Bengali text it is clearly worse than the dedicated reader below, which got every word of the
+same sign. **Verdict:** not a bulk describer and not the Bengali text route on this class of
+PC. It could serve as an opt-in "describe this one photo in detail" action, or as a reranker
+of the top three or four results if 10 s each is acceptable. Every answer began with a
+preamble ("Here's a one-sentence description of the photo:") that the app would have to
+strip or prompt away.
+
+A correction to the text tests above: the prompt file's line breaks reached the model as the
+two characters backslash and n, because of a mistake in the spike. The answers were right
+anyway; the spike is fixed.
+
+## A small Bengali to English translation model
+
+Candidates with a usable licence (the research also ruled out NLLB-200 and BanglaT5, both
+non-commercial, and MADLAD-400, 4.9 GB at its smallest):
+
+| Model | Licence | Size as ONNX | Note |
+|---|---|---|---|
+| opus-mt-bn-en (Marian, Helsinki-NLP) | Apache 2.0 | 152 MB, 8-bit | Tested below. The export is from a small community repository (`fintutto/opus-mt-bn-en`) |
+| IndicTrans2 indic-en, distilled 200M (AI4Bharat) | MIT | about 260 MB, 8-bit | Reported as clearly better, but needs AI4Bharat's Python preprocessing (script conversion and language tags) ported to Rust. Not tested |
+| M2M100-418M | MIT | about 640 MB | Larger and reported weak on Bengali. Not tested |
+
+`spikes/probe/src/mt.rs` runs opus-mt-bn-en on the CPU (4 threads, greedy decoding):
+load 1.3 s, **median 36 ms per query, slowest 91 ms**. On 20 short Bengali queries:
+
+| Result | Count | Examples |
+|---|---|---|
+| Right | 14 | "A woman sitting on a roof.", "Sunset on the beach", "The groom and bride at the wedding", "Children playing soccer in the field", "Passport photo" |
+| Right but misspelt | 1 | "বৃষ্টিতে রিকশা" gave "Ricsha in the Rain" |
+| A word lost or wrong | 5 | "অন্ধকার গলিতে" (dark alley) gave "in dark all night"; "চা বাগান" (tea garden) gave "Tea"; "নদীতে নৌকা" gave "The Water Boat"; "বিজ্ঞান কল্পকাহিনির পোস্টার" gave "Science Conclusion ..."; the brand name "বিকাশ" came out as nonsense |
+
+On the seven queries Gemma also saw, Gemma got 7 right and this model 5. The tokenizer was
+checked against the original SentencePiece files (20 of 20 identical), so the misses are the
+model's, not the port's. Beam search (the model's own default is 4 beams) was not tried.
+
+Two details for the port: the export's `tokenizer.json` has an empty "Precompiled" normaliser
+that the Rust `tokenizers` crate refuses to load, and NFKC in its place gives identical
+tokens; and the merged decoder returns placeholders for the cross-attention cache after the
+first step, so the first step's values are kept.
+
+**Verdict:** good enough as the all-local default for the English version of a Bengali query,
+because it costs 36 ms and 152 MB and the Bengali original is still searched beside it, so a
+lost word lowers a result rather than removing it. Proper names should pass through
+untranslated. IndicTrans2 is the upgrade if these misses matter in the Phase 2 gold set.
+Still to do: measure on the 38-image set whether the translated queries rank better than the
+Bengali originals.
+
+## Bengali text in images
+
+No current PaddleOCR or RapidOCR model has Bengali characters (their character tables were
+checked), Surya's weights are not free for all commercial use, and the Bengali TrOCR
+fine-tunes carry no licence. What is left:
+
+| Route | Licence | Size | Note |
+|---|---|---|---|
+| EasyOCR Bengali recogniser, ONNX from `itextresearch/itext-EasyOCR-bengali`, with the PP-OCRv5 mobile text detector | Apache 2.0 both | 215 MB + 4.8 MB | Tested below. One recogniser covers Bengali, Latin letters and both sets of digits |
+| Tesseract with the `ben` data | Apache 2.0 | 1 to 11 MB of data | A C++ library, not ONNX; no detector for text in scenes. Not tested |
+
+`spikes/py/ocr.py` (Python and ONNX Runtime on the CPU, 4 threads) on two rendered test
+images, ten lines in three fonts, black on white and white or gold on green:
+
+- Text regions found: 10 of 10 lines (one line as two regions).
+- Read exactly: 7 of 10 lines, among them "ঢাকা বিশ্ববিদ্যালয়", "বাংলাদেশ রেলওয়ে - কমলাপুর
+  স্টেশন", "প্রজাতন্ত্রের সকল ক্ষমতার মালিক জনগণ" and the mixed line "Open 9 AM to 5 PM,
+  শুক্রবার বন্ধ".
+- The three misses were single characters: the last digit of "১৪৩১" was dropped, "৳" (not in
+  the model's character table) became "ট", and the danda "।" became "|" and "]". No word was
+  wrong, so keyword search would have found every word.
+- Time: detector about 300 ms per image; recogniser about 300 to 400 ms per line.
+
+The character table must be taken from EasyOCR's `config.py` code point by code point: it
+holds the single-code-point forms of ড়, ঢ়, য়, and Unicode normalisation splits each into two,
+which shifts every later index.
+
+**Verdict:** a local route for Bengali text exists. **Limits of this test:** rendered text
+only. Real photos of signs, banners, handwriting and low-resolution screenshots are untested
+and this is an older model, so the answer for real photos waits for the test folder. At 0.3 to
+0.4 s per line it must run only on photos the image-type filter marks as containing text, as
+already decided for Florence-2's text reading. It has not been ported to Rust; the port is a
+resize, one model call and a CTC decode per line.
+
+## Cloud providers (`spikes/api`)
+
+A Rust program with `reqwest` sends one JPEG thumbnail and one fixed prompt (a one-sentence
+description, then the visible text) to each provider whose key is set in the environment,
+and prints the answer, the time and the token counts:
+
+| Provider | Requests | Default model (changeable by environment variable) |
+|---|---|---|
+| Anthropic | caption (Messages API, version 2026-10-21, low effort) | `claude-opus-5-5` |
+| Gemini | caption (Interactions API); photo, query and unrelated-text embeddings at 768 numbers, with the photo-to-query cosine | `gemini-4-hydrogen`, `gemini-embedding-2` |
+| OpenAI | caption (Responses API); Bengali query against an English caption with the text embedding | `gpt-6.2-astra`, `text-embedding-3-small` |
+
+It builds, and with no key set it sends nothing (checked). **No request has been made yet:**
+the user runs it with their own keys. The request shapes come from each provider's current
+documentation; Gemini's and OpenAI's response layouts are read defensively because their
+documentation shows the request only.
+
+## Every local model on the GPU and on the CPU
+
+The requirement: each local model works on the GPU and on the CPU. Three providers were
+tested on this laptop (RTX 3050 Ti 4 GB): the CPU, DirectML (Microsoft's ONNX Runtime 1.24.4
+DirectML build) and CUDA (Microsoft's ONNX Runtime 1.24.4 GPU build with CUDA 12.9 and cuDNN
+9.9 libraries placed beside it; nothing installed system-wide).
+
+**Result: every model has a correct CPU path and a correct GPU path.** Three needed work.
+
+| Model | CPU | DirectML | CUDA |
+|---|---|---|---|
+| RF-DETR Small, FP32 | correct, 207 to 460 ms | correct, 29 ms | correct, 30 ms |
+| RF-DETR Small, FP16 | correct | **wrong** | **wrong** (no detections) |
+| DINOv2-base, FP16 | correct, 320 ms | correct, 7.4 ms | correct, 8.2 ms |
+| SigLIP 2 B/16 image tower, FP16 | correct, 220 ms | correct, 8.8 ms | correct, 9.9 ms |
+| SigLIP 2 B/16 text tower, FP16 | correct, 77 ms | correct, 3.2 ms | correct, 5.2 ms |
+| SigLIP 2 So400m image tower, FP16 | correct, 950 ms | correct, 24 ms | correct, 29 ms |
+| SigLIP 2 So400m text tower, FP16 | correct, 340 to 380 ms | correct, 10 ms | correct, 9.9 ms |
+| BGE-M3, FP16 | correct, 190 ms | correct, 4.9 ms | correct, 8.1 ms |
+| Florence-2 image encoder, FP16 | correct, 2,070 ms | correct, 106 ms | correct, 67 ms |
+| Florence-2 text encoder, FP32 | correct, 200 ms | correct, 34 to 95 ms | correct, 18 to 40 ms |
+| Florence-2 decoder, merged file, FP32 | correct, 15 ms per token | **wrong** | correct, 17 ms per token |
+| Florence-2 decoder, two files cut from the merged one | correct, 20 ms per token | **correct**, 23 ms per token | correct, 13 ms per token |
+| Translation (opus-mt-bn-en) encoder, FP32 | correct, 3 ms | correct, 4 ms | correct, 3 ms |
+| Translation decoder, merged, 8-bit | correct, 36 ms per query | **crashes** | correct, 200 ms per query |
+| Translation decoder, merged, FP32 | correct, 56 ms per query | **wrong** | correct, 134 ms per query |
+| Translation decoder, separate first-step and cached files, FP32 | correct, 69 ms per query | **correct**, 190 ms per query | not needed |
+| Text detector (PP-OCRv5 mobile) | correct, 120 to 160 ms | correct, 21 ms | correct, 18 ms |
+| Bengali text recogniser (EasyOCR), per line | correct, 340 ms | correct, 53 ms, identical output | correct, 36 ms |
+| Gemma 3 4B image encoder | correct, 27 s | correct, 0.9 to 1.1 s | correct, 0.44 s alone |
+| Gemma 3 4B decoder (4-bit) | correct, 250 ms per token | **wrong** (empty output) | **correct, 41 ms per token** |
+
+DirectML times for the first eight rows are the earlier fixed-shape measurements; the rest come
+from `spikes/py/gpu_sweep.py` and the spikes, with shapes left free, so they are upper bounds.
+"Correct" means the output matches the CPU's: cosine 0.9995 or better on the same input for
+the encoders, the same text for the decoders, the same box for the detector on a real photo.
+(On random noise the detector's boxes come out in a different order on CUDA, which is not an
+error.)
+
+### What was wrong on DirectML, and the fix
+
+All three DirectML failures were text decoders, and two had one cause. The ready-made exports
+pack two decoders into one "merged" file with a switch (an `If` node): one branch for the
+first step and one for later steps that reuse the cache. **On DirectML the cached branch gives
+wrong output; the first-step branch and every encoder are right.** This holds at every
+optimisation level and for FP32 as well as FP16, so it is not a precision problem.
+
+The fix is to give DirectML the two branches as two files:
+
+- **Translation model:** the community repository `Linguonnx/opus-mt-bn-en-onnx` already has
+  `decoder_with_past_model.onnx`; with it DirectML gives the same translations as the CPU.
+- **Florence-2:** the upstream `decoder_with_past_model.onnx` is flawed (its input length is
+  fixed at 16, and with that relaxed it repeats words on the CPU and GPU alike). So
+  `spikes/py/split_merged.py` cuts both branches out of the correct merged file into
+  `dec_first.onnx` and `dec_cache.onnx`. With these, the caption, the long description and the
+  text reading on DirectML are identical to the CPU's. These two files are derived, so
+  KorpusTech hosts them, as agreed for repaired files.
+
+**Gemma's decoder** fails differently on DirectML (no output at all; it has no merged switch)
+and no fix was found. On CUDA it is correct and six times faster than the CPU: a Bengali query
+is translated in 0.8 s instead of 3 to 5 s, and a caption decodes in 4 s instead of 18 s. With
+the decoder in the card's memory, though, the image encoder took 20 s in the same process:
+4 GB does not hold both. So Gemma's GPU path is CUDA, and its image use needs a card with more
+than 4 GB.
+
+The 8-bit files are CPU files: the 8-bit translation decoder crashes DirectML and is slower
+than the CPU on CUDA. The GPU path of a model uses its FP16 or FP32 file.
+
+### Where the GPU is not the faster choice
+
+A GPU path that works is not always the one to use. On this laptop the CPU is as fast or
+faster for the step-by-step decoders: Florence-2's decoder (15 ms per token on the CPU, 23 on
+DirectML, 13 to 17 on CUDA) and the translation model (36 ms per query on the CPU with the
+8-bit file, 134 to 200 ms on either GPU provider). One token at a time is too little work
+per call to pay for the trip to the card. So "Auto" picks per model from the start-up
+self-test and a short timing, and the Settings screen can show which it chose.
+
+### DirectML or CUDA
+
+| | DirectML | CUDA |
+|---|---|---|
+| Graphics cards | any vendor (NVIDIA, AMD, Intel) | NVIDIA only |
+| Files added to the app | two DLLs, about 30 MB | about 2.4 GB of DLLs (cuBLAS 770 MB, cuDNN 1.1 GB, cuFFT 290 MB, the provider 275 MB) |
+| Pass 1 speed (encoders, detector) | the same within a few milliseconds | the same |
+| Florence-2 image encoder | 106 ms | 67 ms |
+| Decoders correct without repaired files | no (split files needed) | yes |
+| Gemma decoder | does not work | works, 6 times the CPU |
+
+CUDA gave no speed gain for pass 1 and a modest one for Florence-2's image encoder, at
+eighty times the download and for one vendor only. **DirectML stays the GPU provider**: it
+meets the rule for every default model once the decoders are split. CUDA's one clear win is
+the optional Gemma model.
+
+**Decision (2026-12-08): DirectML only.** The app ships no CUDA build and offers no optional
+NVIDIA pack. Gemma, if turned on, runs its decoder on the CPU (250 ms per token) and its image
+encoder on DirectML; its decoder is the one recorded exception to the GPU rule, because no
+correct DirectML variant was found. Every default model keeps both paths.

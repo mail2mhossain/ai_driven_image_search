@@ -145,6 +145,7 @@ fn main() -> Result<()> {
             let dml = ep::DirectML::default().with_performance_preference(ep::directml::PerformancePreference::HighPerformance).build().error_on_failure();
             b = b.with_execution_providers([dml]).map_err(|e| anyhow::anyhow!("DirectML did not register: {e}"))?;
         }
+        "cuda" => b = b.with_execution_providers([ep::CUDA::default().build().error_on_failure()]).map_err(|e| anyhow::anyhow!("CUDA did not register: {e}"))?,
         "cpu" => {}
         x => bail!("unknown provider {x}"),
     }

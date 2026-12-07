@@ -1,0 +1,11 @@
+Translate this Bengali image-search query into English. Reply with only the English.\n\nছাদে বসে থাকা একজন নারী
+Translate this Bengali image-search query into English. Reply with only the English.\n\nরাতে অন্ধকার গলিতে দৌড়াচ্ছে একজন মানুষ
+Translate this Bengali image-search query into English. Reply with only the English.\n\nএকটি গ্রহের ছবিসহ বিজ্ঞান কল্পকাহিনির পোস্টার
+Translate this Bengali image-search query into English. Reply with only the English.\n\nদুধ ভর্তি বাথটাবে শুয়ে থাকা নারী
+Translate this Bengali image-search query into English. Reply with only the English.\n\nওয়েবসাইটের স্ক্রিনশট
+Translate this Bengali image-search query into English. Reply with only the English.\n\nকালো পোশাক পরা একদল মানুষ নাচছে
+Translate this Bengali image-search query into English. Reply with only the English.\n\nসোনার কানের দুল
+You turn an image-search query into JSON. Keys: "english" (what the picture shows, in English, without dates, places or camera names), "year" (number or null), "month" (1 to 12 or null), "place" (string or null), "kind" ("photo", "screenshot", "document" or null). Do not add anything that is not in the query. Reply with only the JSON.\n\nQuery: ২০২৩ সালের ডিসেম্বরে কক্সবাজারে সূর্যাস্তের ছবি
+You turn an image-search query into JSON. Keys: "english" (what the picture shows, in English, without dates, places or camera names), "year" (number or null), "month" (1 to 12 or null), "place" (string or null), "kind" ("photo", "screenshot", "document" or null). Do not add anything that is not in the query. Reply with only the JSON.\n\nQuery: birthday cake photos from last eid in Dhaka taken with my iPhone
+You turn an image-search query into JSON. Keys: "english" (what the picture shows, in English, without dates, places or camera names), "year" (number or null), "month" (1 to 12 or null), "place" (string or null), "kind" ("photo", "screenshot", "document" or null). Do not add anything that is not in the query. Reply with only the JSON.\n\nQuery: বিকাশ পেমেন্টের স্ক্রিনশট
+You turn an image-search query into JSON. Keys: "english" (what the picture shows, in English, without dates, places or camera names), "year" (number or null), "month" (1 to 12 or null), "place" (string or null), "kind" ("photo", "screenshot", "document" or null). Do not add anything that is not in the query. Reply with only the JSON.\n\nQuery: red car

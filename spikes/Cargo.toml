@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["probe", "scale", "heic"]
+members = ["probe", "scale", "heic", "api"]
 exclude = ["tauri-spike"]
 
 [profile.release]

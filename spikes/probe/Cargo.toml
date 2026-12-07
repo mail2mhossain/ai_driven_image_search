@@ -7,7 +7,7 @@ publish = false
 [dependencies]
 # Same pin and API level as Dobhashi (ONNX Runtime 1.24.x). load-dynamic: the
 # DLL is chosen at run time by full path, never found by name.
-ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "half", "load-dynamic", "directml", "api-24"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "half", "load-dynamic", "directml", "cuda", "api-24"] }
 half = "2"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp"] }
 anyhow = "1"
@@ -35,3 +35,15 @@ path = "src/florence.rs"
 [[bin]]
 name = "decode"
 path = "src/decode.rs"
+
+[[bin]]
+name = "llm"
+path = "src/llm.rs"
+
+[[bin]]
+name = "mt"
+path = "src/mt.rs"
+
+[[bin]]
+name = "same"
+path = "src/same.rs"

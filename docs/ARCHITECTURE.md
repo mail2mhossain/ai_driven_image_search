@@ -25,6 +25,15 @@ Fixed requirements:
   Ollama, LM Studio or other local server, as in Dobhashi (`D:\MHossain\AutoDubbing`). The API
   engines are Anthropic, Google Gemini and OpenAI only. Settings choose the engine per role, and
   every default is local.
+- **Each and every local model runs on the GPU and on the CPU.** The CPU path is mandatory for
+  every model, so the app works on a PC with no graphics card. The GPU path is required too:
+  where a model gives wrong output on the GPU, another file variant or provider is found for
+  it, and an exception is recorded in `models.toml`, with its reason, only when that search
+  has failed. The start-up self-test decides per model which path is used on a given PC.
+- **Graphics use is automatic.** At start-up the app checks whether a graphics card is present
+  and usable. Settings → Processor → Graphics use is Auto by default: the card when one was
+  found, the CPU when not. The user can set it to Off.
+- **The window opens maximized.**
 - **Folders of about 50,000 photos** (about 350,000 indexed items) are the design size.
 - **Public freeware.** Distributed free of charge by KorpusTech at korpustech.com/tools, like
   Shruti and Dobhashi: closed source, run on other people's PCs. No AGPL, GPL or non-commercial
@@ -94,7 +103,7 @@ the only network use is the model download, unless an API engine is chosen in Se
 | Node / npm | 26.13 / 11.20 | OK for the frontend |
 | Tauri CLI | not installed | `cargo install tauri-cli` |
 | CMake | not installed | Only needed if llama.cpp or usearch is added later |
-| CUDA toolkit | `CUDA_PATH` not set | Only needed to compare CUDA with DirectML in Phase 0: `ort`'s CUDA provider needs CUDA 13.2+ and cuDNN 9.23+ |
+| CUDA toolkit | `CUDA_PATH` not set | Not needed: the Phase 0 comparison ran with CUDA 12.9 and cuDNN 9.9 DLLs placed in `third_party/ort-cuda/bin`, no install |
 
 ---
 
@@ -246,7 +255,9 @@ model that produced it, so changing one model re-embeds only that space.
 | Instance encoder | DINOv2-base, 768-d | Apache 2.0 | DINOv3 ViT-B (58.5 vs 51.0 mAP on Oxford-Hard) once its custom gated licence has been read and accepted |
 | Describer + grounder | Florence-2-base (caption, OCR, phrase grounding) | MIT | Florence-2-large; the optional in-app language model (section 9a) |
 | Caption text encoder | BGE-M3, 1024-d, multilingual, on CPU | MIT | Qwen3-Embedding-0.6B (Apache 2.0); bge-base-en-v1.5 for an English-only profile |
-| Query rewriter | rule-based | — | the optional in-app language model (Gemma 3 4B, ONNX, on CPU) |
+| Query rewriter | rule-based | — | the optional in-app language model (Gemma 3 4B, ONNX, on CPU; 15 to 20 s per query in Phase 0) |
+| Bengali query translator | opus-mt-bn-en, 8-bit, on CPU (36 ms per query) | Apache 2.0 | IndicTrans2 distilled (MIT); the in-app language model; an API |
+| Bengali text reader | PP-OCRv5 mobile detector + EasyOCR Bengali recogniser, on CPU | Apache 2.0 | an API describer; Tesseract `ben` (Apache 2.0, C++ library) |
 
 Excluded by the freeware requirement: all Ultralytics YOLO models (AGPL-3.0), DEIMv2 (non-commercial), the RF-DETR sizes outside Nano/Small/Medium/Large (Roboflow PML
 licence), YOLOv9/v10/v12/v13 and YOLOE/YOLO-World (GPL or AGPL), Jina embedding models (CC BY-NC).
@@ -264,10 +275,13 @@ licence), YOLOv9/v10/v12/v13 and YOLOE/YOLO-World (GPL or AGPL), Jina embedding 
 - **English version of a Bengali query.** Phase 0 showed this is needed for good Bengali
   results, not a refinement. When query understanding runs through a language model
   (the in-app one or an API), a Bengali query also gets an English version, and both are
-  searched and fused. A small local Bengali-to-English translation model, usable without the
-  language model, is tested in Phase 0 part B so that the all-local default gets it too. The rule-based parser cannot translate, so with every default left as it
-  is, a Bengali query relies on SigLIP 2 directly and on BGE-M3 over the English captions once
-  pass 2 has run. The light profile (B/16) says so in Settings.
+  searched and fused. The all-local default gets it from a small translation model:
+  opus-mt-bn-en (Marian, Apache 2.0, 152 MB as 8-bit ONNX), which Phase 0 part B ran from Rust
+  at a median of 36 ms per query on the CPU. It got 14 of 20 short queries right and lost a
+  word in 5, so the Bengali original is always searched beside its English version and a bad
+  translation can only lower a result. Gemma 3 4B translated better (7 of 7 against 5 of 7)
+  at 3 to 5 s per query; IndicTrans2 (MIT, about 260 MB) is the upgrade if the gold set shows
+  the misses matter, at the cost of porting its preprocessing.
 - **BGE-M3** embeds Bengali and English into one space (it has the strongest Bengali retrieval
   evidence found), so a Bengali query can match an English caption. Phase 0 confirmed the
   direction on a small sample: four Bengali scene descriptions each found the right English
@@ -279,10 +293,14 @@ licence), YOLOv9/v10/v12/v13 and YOLOE/YOLO-World (GPL or AGPL), Jina embedding 
   as well.
 - **Text inside images:** Florence-2 reads English text well and does not read Bengali (Phase
   0: Bengali lines came out as meaningless Devanagari, the English line beside them correctly).
-  Bengali OCR comes from the optional in-app language model if its image input works, from a
-  dedicated local OCR model if one is found, or from an API describer. All three are unverified
-  and are tested in Phase 0 part B. Until one works, Bengali text in photos is searchable only
-  with an API describer, and the UI says so.
+  Bengali text is read by a dedicated local pair found in Phase 0 part B: the PP-OCRv5 mobile
+  text detector (4.8 MB) and EasyOCR's Bengali recogniser (215 MB as ONNX, also reads Latin
+  letters and both sets of digits), both Apache 2.0. On rendered test images it read every
+  word of ten lines and 7 lines exactly, at 0.3 to 0.4 s per line on the CPU, so it runs only
+  on photos the image-type filter marks as containing text. It is unverified on real photos;
+  if it fails there, Bengali text in photos needs an API describer and the UI says so. The
+  in-app language model is not a route: in Phase 0 its image input took about 19 s per photo
+  and misread words on a Bengali sign that the dedicated reader got right.
 - **Keyword search:** the FTS5 tokenizer has to keep Bengali words intact (vowel signs and
   conjuncts). Phase 0 result: the default `unicode61` does not. It breaks words at every vowel
   sign, so কাল, কালো and কুল become the same token. With the mark categories added
@@ -315,15 +333,25 @@ stays on the CPU and a search never has to swap models on the GPU while indexing
   reported instead of silently falling back to CPU; the result is saved. The ONNX Runtime DLL is
   loaded by its full path from the app's own folder: Windows keeps an older `onnxruntime.dll` in
   System32, and loading by name picks that one up and crashes (seen in Dobhashi's tests).
-  DirectML and CUDA are separate builds of ONNX Runtime, so comparing them means two builds. `ort`'s prebuilt CUDA provider needs CUDA 13.2+ and
-  cuDNN 9.23+ installed and on `PATH`, a multi-gigabyte runtime on every PC. DirectML needs no
+  DirectML and CUDA are separate builds of ONNX Runtime, so comparing them means two builds. The CUDA build needs the CUDA and
+  cuDNN libraries beside it (2.4 GB with CUDA 12.9 and cuDNN 9.9, as tested), a multi-gigabyte download for every PC. DirectML needs no
   install and works on any graphics card, but Microsoft has moved it to "sustained engineering"
   (Windows ML labels it legacy). Dobhashi already ships DirectML on this laptop (Microsoft's
   ONNX Runtime 1.24.4 DirectML build, DLLs beside the exe): several models ran 8 to 16 times
   faster than on the CPU with the same output, two small ones ran slower, and Gemma gave wrong
-  output. So DirectML is the starting point, each model is checked on it for speed and for
-  correct output, and CUDA becomes the default only if Phase 0 shows a clear gain. Settings →
-  Processor can turn the graphics card off.
+  output. Phase 0 then ran all three providers over every model. DirectML is the GPU provider:
+  CUDA (tested with CUDA 12.9 and cuDNN 9.9 libraries beside Microsoft's GPU build, no system
+  install) was correct everywhere but no faster for pass 1, NVIDIA-only, and 2.4 GB of DLLs
+  against 30 MB. Every default model is correct on DirectML once the merged decoder files
+  (Florence-2, the translation model) are given to it as two files, first step and cached
+  step, because DirectML runs the cached branch of a merged file wrongly. The CPU keeps using
+  the merged or 8-bit files. A working GPU path is not always the faster one: the
+  step-by-step decoders are as fast on the CPU, so with Graphics use on Auto the app picks
+  GPU or CPU per model from the start-up self-test and a short timing. The app ships DirectML only
+  (decided 2026-12-08): no CUDA build and no optional NVIDIA pack. The one consequence is the
+  optional Gemma model, whose decoder gives no output on DirectML: it runs on the CPU, with
+  its image encoder on DirectML, and is the single recorded exception to the GPU rule. Settings → Processor can turn the
+  graphics card off.
 - **Platforms:** Windows first. The execution-provider probe, credential storage, file paths and
   installer live in one platform module. On macOS (later) the probe order becomes CoreML → CPU,
   keys go to the Keychain through the same `keyring` crate, and the bundle is a notarised `.dmg`.
@@ -572,14 +600,18 @@ flowchart TD
   reading only for photos the image-type filter marks as screenshots, documents or text-heavy,
   then detailed captions as an optional later sweep. It is a resumable background job behind
   search and never blocks anything. The standard profile uses the FP32 decoder; the light
-  profile the 8-bit one. The encoder and decoder stay on the CPU for good: on DirectML they
-  return garbage in FP32 as well as FP16, and are slower there than on the CPU.
+  profile the 8-bit one. Every part has a GPU path and a CPU path. The text encoder is correct on
+  DirectML as downloaded. The merged decoder file is not: DirectML runs its cached branch
+  wrongly, in FP32 as well as FP16. The two branches cut into separate files
+  (`dec_first.onnx`, `dec_cache.onnx`, made by `spikes/py/split_merged.py`) give the same text
+  as the CPU, at 23 ms per token against the CPU's 15 to 20, so Auto may still pick the CPU
+  for the decoder.
 - **Florence-2 files.** The repository's FP16 merged decoder is malformed and ONNX Runtime
   refuses to load it; a repaired copy works (`spikes/py/fix_merged.py`), but the FP32 and 8-bit
-  decoders load as downloaded and are faster on the CPU, so the FP16 decoder is not used. The encoder and decoder
-  on DirectML (FP16 and FP32) load and return garbage text with no error, so they are among the models
-  the self-test must catch. The manifest therefore names an exact, tested variant per Florence-2
-  part, and the product hosts its own repaired file if the chosen variant needs the repair.
+  decoders load as downloaded and are faster on the CPU, so the FP16 decoder is not used. The merged decoder
+  on DirectML (FP16 and FP32) loads and returns garbage text with no error, so it is among the files
+  the self-test must catch; the GPU path uses the two cut files instead. The manifest therefore names an exact, tested variant per Florence-2
+  part, and the product hosts its own copy of any repaired or derived file, the two cut decoder files included.
 - **Decoding.** Greedy decoding with the model's no-repeat rule gave correct captions, text and
   boxes in Phase 0. The reference uses three beams; beam search is added only if the gold set
   shows greedy captions are worse, since it multiplies decoder cost.

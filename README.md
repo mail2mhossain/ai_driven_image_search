@@ -41,7 +41,7 @@ The full design is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | Phase | Content | State |
 |---|---|---|
 | 0, part A | Run every default model from Rust, measure speed and correctness | Done, apart from real iPhone HEIC files |
-| 0, part B | Optional in-app language model, Bengali text reading, API checks | Not started |
+| 0, part B | Optional in-app language model, Bengali translation and text reading, API checks | Local tests done; API check and real-photo tests open |
 | 1 to 9 | The application | Not started |
 
 - [docs/PLAN.md](docs/PLAN.md): the phase-by-phase plan.
@@ -63,9 +63,11 @@ Some Phase 0 results on the development laptop (RTX 3050 Ti 4 GB, i7-11800H), fo
 docs/             plan, architecture, Phase 0 results
 models.toml       tested model files with checksums
 spikes/           Phase 0 experiments
-  probe/          Rust: image and text encoders, detector, Florence-2, decode benchmark
+  probe/          Rust: image and text encoders, detector, Florence-2, decode benchmark,
+                  Gemma text, Bengali to English translation
   scale/          Rust: flat search benchmark at 350,000 vectors
   heic/           Rust: HEIC decoding through Windows' own codecs
+  api/            Rust: one test request to Anthropic, Gemini and OpenAI (keys from the environment)
   tauri-spike/    a minimal Tauri 2 window
   py/             Python reference and comparison scripts
   get_models.sh   resumable model download

@@ -65,6 +65,9 @@ fn main() -> Result<()> {
         let dml = ep::DirectML::default().with_performance_preference(ep::directml::PerformancePreference::HighPerformance).build().error_on_failure();
         b = b.with_execution_providers([dml]).map_err(|e| anyhow::anyhow!("DirectML did not register: {e}"))?;
     }
+    if provider == "cuda" {
+        b = b.with_execution_providers([ep::CUDA::default().build().error_on_failure()]).map_err(|e| anyhow::anyhow!("CUDA did not register: {e}"))?;
+    }
     let mut session = b.commit_from_file(model).map_err(|e| anyhow::anyhow!("load {model}: {e}"))?;
     let load_ms = t0.elapsed().as_millis();
     for x in session.inputs() { println!("input  {} {:?}", x.name(), x.dtype()); }

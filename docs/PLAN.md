@@ -3,7 +3,7 @@
 Date: 2026-12-07. Stack: **Rust + Tauri 2**. Companion to [ARCHITECTURE.md](ARCHITECTURE.md)
 (the design) and `reports/AI image search models and designs.md` (the research behind it).
 
-Eight fixed requirements shape this plan:
+Fixed requirements that shape this plan:
 
 1. **Rust + Tauri 2.** All logic, inference, storage and network calls are in Rust. The webview
    (React + TypeScript) only renders and sends commands. Tauri 3 is still alpha and is not used.
@@ -12,6 +12,15 @@ Eight fixed requirements shape this plan:
    that a hosted API can serve also has an API engine, from **Anthropic, Google Gemini or OpenAI**
    only, with the user's own key. Settings decide which engine each role uses, and every default
    is the local one. The app is complete and fully usable with no network and no keys.
+   **Each and every local model works on the GPU and on the CPU.** The CPU path is never
+   optional: a PC with no graphics card still runs every model. The GPU path is required too;
+   where Phase 0 finds a model that gives wrong output on the GPU, the work is to find a file
+   variant or provider that is correct there, and an exception is recorded in `models.toml`,
+   with its reason, only after that search has failed.
+   **The app checks at start-up whether a graphics card is present**, and Settings → Processor
+   → Graphics use is **Auto** by default: Auto uses the card when the check found a usable one
+   and the CPU when it did not.
+   **The app window opens maximized.**
 3. **One index per folder.** The user selects a folder; each folder has its own database, vectors
    and thumbnails. Search runs within the selected folder or folders.
 4. **Windows first, macOS later.** Phases 0 to 8 ship on Windows; Phase 9 is the macOS port. The
@@ -101,8 +110,12 @@ These follow Dobhashi, so the two apps behave the same way.
   sent for understanding is a separate switch.
 - **Thumbnails only.** Images are downscaled and re-encoded before sending, which also removes
   EXIF and GPS.
-- **Processor settings.** Settings → Processor has the graphics card (automatic or off) and CPU
-  threads, as in Dobhashi.
+- **Processor settings.** Settings → Processor has **Graphics use** (Auto, the default, or Off)
+  and CPU threads, as in Dobhashi. At every start-up the app checks whether a graphics card is
+  present and usable (the provider registers and the per-model self-test passes). With Auto,
+  a usable card is used and the screen names it ("Auto: using NVIDIA GeForce RTX 3050 Ti");
+  with no usable card, Auto means the CPU and the screen says so ("Auto: no graphics card
+  found, using the processor"). Off always uses the CPU.
 - **Retention stated at the key field.** The cheapest batch routes are excluded from zero data
   retention at Anthropic and OpenAI; the settings screen says so.
 
@@ -199,18 +212,33 @@ Tasks, part A:
 
 Tasks, part B:
 
-- [ ] CUDA comparison: install CUDA 13.2+ and cuDNN 9.23+ and the CUDA build of ONNX Runtime
-      (a separate build from the DirectML one), and repeat the timings.
-- [ ] `spike-llm`: the optional in-app language model. Run Gemma 3 4B (ONNX, 4-bit) through
+- [x] CUDA comparison: the CUDA build of ONNX Runtime 1.24.4 with CUDA 12.9 and cuDNN 9.9
+      libraries beside it (no system install), every model repeated. *Result: every model is
+      correct on CUDA; pass 1 is no faster than on DirectML; the libraries are 2.4 GB against
+      30 MB. DirectML stays the GPU provider. CUDA's one clear win is Gemma's decoder (correct
+      and 6 times the CPU, where DirectML gives no output).*
+- [x] Every local model on the GPU and on the CPU. *Result: all have both paths. DirectML ran
+      the cached branch of the merged decoders wrongly; giving it the two branches as separate
+      files fixes Florence-2 and the translation model (`spikes/py/split_merged.py`). 8-bit
+      files are CPU-only files. Gemma's decoder has a GPU path on CUDA only.*
+- [x] `spike-llm`: the optional in-app language model. Run Gemma 3 4B (ONNX, 4-bit) through
       `ort` as Dobhashi does; ask it to turn English and Bengali queries into filters and a visual
       query as JSON; then try its image input on one thumbnail (caption, Bengali text reading,
-      "does this photo match the query"). Record seconds per request and memory.
-- [ ] Look for a small local Bengali-to-English translation model with a usable licence and an
+      "does this photo match the query"). Record seconds per request and memory. *Result: Bengali
+      to English 7 of 7 right in 3 to 5 s; query to JSON works in 15 to 20 s; 2.7 GB of memory.
+      Image input works (good captions, correct yes/no matching, weak Bengali text) at about 19 s
+      per photo with the vision encoder on DirectML, so it is not a bulk describer.*
+- [x] Look for a small local Bengali-to-English translation model with a usable licence and an
       ONNX export, and test it on the Bengali queries that failed on SigLIP 2 (Phase 0 part A
-      found Bengali queries clearly weaker than their English versions).
-- [ ] Look for a dedicated local OCR model that reads Bengali and has a usable licence and ONNX
-      export; test one if found.
-- [ ] `spike-api`: a small Rust program with `reqwest` that sends one thumbnail and a caption
+      found Bengali queries clearly weaker than their English versions). *Result: opus-mt-bn-en
+      (Apache 2.0, 152 MB, 8-bit) runs from Rust in 36 ms per query; 14 of 20 queries right, 5
+      with a word lost. Still to do: rank the translated queries on the 38-image set.*
+- [x] Look for a dedicated local OCR model that reads Bengali and has a usable licence and ONNX
+      export; test one if found. *Result: EasyOCR's Bengali recogniser (Apache 2.0, 215 MB ONNX)
+      with the PP-OCRv5 mobile detector read 7 of 10 rendered lines exactly and every word of
+      all 10; 0.3 to 0.4 s per line on the CPU. Real photos are untested.*
+- [ ] `spike-api` (written in `spikes/api`, builds, sends nothing without a key; **waits for
+      the user's run**): a small Rust program with `reqwest` that sends one thumbnail and a caption
       prompt to Anthropic, Gemini and OpenAI, one image to Gemini's embedding endpoint and one
       text to OpenAI's, reading keys from environment variables. **The user runs it with their
       own keys** and passes back the output; the developer side writes the code and checks it
@@ -228,8 +256,10 @@ caption, OCR text and a grounded box for a test image, each matching the Python 
 times for 50,000 photos are written down. **Part B:** the same caption request succeeds against
 each API when the user runs it with their keys, and the in-app language model has a recorded yes or no per role.
 
-**Decision points:** DirectML or CUDA as the default provider on this machine (DirectML ships as
-two small DLLs; CUDA needs a multi-gigabyte runtime on every PC, so CUDA has to win clearly);
+**Decision points:** DirectML or CUDA as the default provider (measured: DirectML, because
+CUDA is 2.4 GB of DLLs, NVIDIA-only and no faster for pass 1; **decided 2026-12-08: DirectML
+only, no CUDA pack**, so the optional Gemma model's decoder runs on the CPU and is the one
+recorded exception to the GPU rule, its image encoder on DirectML);
 RF-DETR or D-FINE; SigLIP 2 So400m or B/16 as the default; the DINOv2 input size for object
 crops; whether pass 1a can embed from thumbnails; f16 or f32 vectors; FP16 or FP32 for each
 model; whether the in-app
@@ -247,14 +277,19 @@ works from Rust (about 430 ms for 12 megapixels, six times a JPEG). The text tow
 the background at start-up, because its first read from a hard disk took most of a minute.
 SigLIP 2 So400m stays the standard model: on 38 images it put the right one first for 6 of 7
 English and 4 of 7 Bengali queries, against 4 and 2 for B/16. Bengali is weaker than English on
-both, so the English-version step in Phase 5b is a necessity, and part B also looks for a small
-local Bengali-to-English translation model so that the all-local default has it.
+both, so the English-version step in Phase 5b is a necessity. Part B found the local model
+for it: opus-mt-bn-en (Apache 2.0, 152 MB, 36 ms per query on the CPU), so the all-local
+default translates Bengali queries too; Gemma translates better (7 of 7 against 5 of 7) but
+takes 3 to 5 s and 3.2 GB.
 
 Also decided: **the Florence-2 generation loop works from Rust**, so Florence-2 stays the local
-describer and grounder and "all local by default" holds for captions too. Its image encoder
-runs on the GPU and its encoder and decoder on the CPU, because on DirectML they give
-garbage text and are slower. Florence-2 does not read Bengali, so Bengali text in photos depends on
-part B. BGE-M3 matched Bengali scene descriptions to English captions with a wide margin and
+describer and grounder and "all local by default" holds for captions too. All three of its
+parts now run correctly on the GPU and on the CPU: DirectML went wrong only in the cached
+branch of the merged decoder file, and the two branches cut into separate files give the
+same text as the CPU. The image encoder is far faster on the GPU; the decoder is about as fast
+on the CPU, so Auto chooses per part. Florence-2 does not read Bengali; part B found a local route for
+Bengali text (EasyOCR's Bengali recogniser as ONNX behind the PP-OCRv5 text detector, both
+Apache 2.0, 220 MB), which read rendered Bengali well and is untested on real photos. BGE-M3 matched Bengali scene descriptions to English captions with a wide margin and
 is correct in FP16 on DirectML. The keyword tables use `unicode61` with the mark categories.
 Pass 2 is the slow pass: about 9 hours of short captions for 50,000 photos with the FP32
 decoder and about 7 with the 8-bit one (the FP16 decoder is three times slower on the CPU and is
@@ -277,6 +312,11 @@ Tasks:
       WAL mode, single writer per index.
 - [ ] Folder lifecycle: add (refusing a folder inside or containing an existing one), remove
       (deletes only that index directory), relocate (path changed, index kept), missing-folder state.
+- [ ] The main window opens **maximized** (`"maximized": true` in `tauri.conf.json`), and on
+      later launches too unless the user left it at another size.
+- [ ] Graphics card check at start-up: is a card present, does the GPU provider register, and
+      its name and memory. The result is stored for the session and shown in Settings →
+      Processor; **Graphics use** defaults to Auto and follows this check.
 - [ ] A platform module for paths, credential storage and the execution-provider probe; no
       Windows-only API outside it. A macOS compile check needs a Mac or a hosted macOS build
       runner (the Tauri crates cannot be checked for macOS from Windows), so it starts when the
@@ -393,8 +433,9 @@ Tasks:
 - [ ] Usage ledger: requests, tokens and estimated cost per API, per day; the spending-limit
       check before a paid run.
 - [ ] UI: Settings → Engines (picker per role), API keys (with the retention notice beside each
-      field and a Test button), Models on this PC (size, download, verify, delete), Processor,
-      Spending.
+      field and a Test button), Models on this PC (size, download, verify, delete), Processor
+      (Graphics use: Auto or Off, with the detected card's name or "no graphics card found";
+      CPU threads), Spending.
 - [ ] Tests against recorded responses, so CI needs no keys or network.
 
 Local and API in this phase: this is the phase that makes the choice possible. The Test button
@@ -417,20 +458,27 @@ this PC unless changed).
 Tasks:
 
 - [ ] Local `Describer`: Florence-2-base caption and OCR in the inference actor, ported from
-      the Phase 0 spike (`spikes/probe/src/florence.rs`): image encoder on the GPU, encoder and
-      decoder on the CPU (Phase 0: garbage and slower on DirectML); greedy decoding with the
-      no-repeat rule. The manifest names the exact tested file per part, including the
-      repaired merged decoder if that variant is chosen.
+      the Phase 0 spike (`spikes/probe/src/florence.rs`): every part has a GPU path and a CPU path. On the
+      GPU (DirectML) the decoder is the two cut files `dec_first.onnx` and `dec_cache.onnx`,
+      because DirectML runs the merged file's cached branch wrongly; on the CPU it is the
+      merged file. Auto picks per part: image encoder on the GPU, decoder wherever the
+      start-up timing is faster. Greedy decoding with the no-repeat rule. The manifest names
+      the exact tested file per part and per processor.
 - [ ] Decoder file: FP32 for the standard profile (same text as the reference, 15 to 20 ms per
       token), 8-bit for the light profile (about 7 ms per token). On the gold set, compare
       search quality with 8-bit captions against FP32 captions; if equal, 8-bit becomes the
       standard.
 - [ ] API `Describer` for Anthropic, Gemini and OpenAI: one structured prompt returning caption,
       visible text and tags as JSON, validated and repaired or rejected.
-- [ ] In-app language model as a second local describer, only if Phase 0 proved its image input.
-- [ ] Bengali text in images, by the route chosen in Phase 0: the in-app language model, a
-      dedicated local OCR model, or an API describer, with Florence-2 OCR used for Latin script.
-      If no local route exists, the UI says that Bengali text in photos needs an API describer.
+- [ ] In-app language model as a second local describer: **dropped for CPU-only use** (Phase 0
+      measured: about 19 s per photo). It may return as an opt-in action on one photo or a reranker
+      of the top few results; revisit bulk use only for PCs with a GPU of 8 GB or more.
+- [ ] Bengali text in images, by the route chosen in Phase 0: a dedicated local model (PP-OCRv5
+      mobile text detector, then EasyOCR's Bengali recogniser, which also reads Latin letters),
+      ported to Rust and run only on photos marked as containing text; or an API describer.
+      Florence-2 OCR stays for Latin script. The model must first pass on real photos from the
+      test folder; if it fails there, the UI says that Bengali text in photos needs an API
+      describer.
 - [ ] Indexing pass 2, whole images only: describe → store `caption`, `ocr_text`, `tags` (API
       describers only), `text_model` →
       caption embedding on CPU → `cap` space → `assets_fts`.
@@ -707,6 +755,10 @@ Decided:
 - **No Ollama, no LM Studio, no local server.** Local models run inside the app, as in Dobhashi.
 - API providers are **Anthropic, Gemini and OpenAI** only.
 - **Settings decide** the engine for each role, and **every default is local**.
+- **Each and every local model works on the GPU and on the CPU.**
+- **The app checks for a graphics card at start-up; Graphics use in Settings is Auto by
+  default** and follows that check.
+- **The window opens maximized.**
 - The app is **KorpusTech freeware** for public download, like Shruti and Dobhashi.
 - **HEIC is supported** from the first version.
 - **Testing order:** local models first, by the developer side; API checks by the user with

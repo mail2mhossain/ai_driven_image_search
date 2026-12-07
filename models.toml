@@ -153,3 +153,137 @@ sha256 = "4f1a646a3d4f39985589e9991a717044ede8278617fe55e3d246838bc05055e9"
 precision = "fp16"
 runs_on = "cpu"
 note = "correct on DirectML too"
+
+# Part B candidates (tested in Phase 0 part B, not yet part of any profile).
+
+[[file]]
+role = "bengali to english translation, encoder"
+profile = "candidate"
+repo = "fintutto/opus-mt-bn-en"
+revision = "48aa28b71a66432f5224021cefd2c0742c3b2a40"
+path = "onnx/encoder_model_quantized.onnx"
+local = "opus-mt-bn-en/onnx/encoder_model_quantized.onnx"
+size = 52180893
+sha256 = "571a2225174b782b0fa44cb6f54f4cf49d7a42f621eec474ef3f14063eb9653b"
+precision = "int8"
+runs_on = "cpu"
+note = "community export of Helsinki-NLP/opus-mt-bn-en (Apache 2.0); re-export or host our own copy before shipping"
+
+[[file]]
+role = "bengali to english translation, decoder"
+profile = "candidate"
+repo = "fintutto/opus-mt-bn-en"
+revision = "48aa28b71a66432f5224021cefd2c0742c3b2a40"
+path = "onnx/decoder_model_merged_quantized.onnx"
+local = "opus-mt-bn-en/onnx/decoder_model_merged_quantized.onnx"
+size = 92369400
+sha256 = "ce8054e776141e736b6917a1f94a6ffb5743842f8486553d6972106db45bad6c"
+precision = "int8"
+runs_on = "cpu"
+note = "median 36 ms per query; tokenizer.json needs its empty normaliser replaced by NFKC"
+
+[[file]]
+role = "text detector"
+profile = "candidate"
+repo = "PaddlePaddle/PP-OCRv5_mobile_det_onnx"
+revision = "e6f4fa85f00e168c862bc462aebca69eef9b3d3d"
+path = "inference.onnx"
+local = "ocr/ppocrv5_mobile_det.onnx"
+size = 4826518
+sha256 = "a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d"
+precision = "fp32"
+runs_on = "cpu"
+note = "about 300 ms per image on the CPU"
+
+[[file]]
+role = "bengali and latin text recogniser"
+profile = "candidate"
+repo = "itextresearch/itext-EasyOCR-bengali"
+revision = "424137a277885a86184b155d762bf61dac44e80b"
+path = "itext-EasyOCR-bengali.onnx"
+local = "ocr/easyocr_bengali.onnx"
+size = 215202475
+sha256 = "760515f8a5a437ac3a7cc75ac50d4f24d3df6be1a0caebf8b2c07319dee17121"
+precision = "fp32"
+runs_on = "cpu"
+note = "EasyOCR bengali_g1 (Apache 2.0); 0.3 to 0.4 s per line; character table from EasyOCR config.py"
+
+[[file]]
+role = "in-app language model, vision encoder"
+profile = "candidate"
+repo = "onnx-community/gemma-3-4b-it-ONNX"
+revision = "944e625cdc227b1f1c41db1ae6bba655cda90104"
+path = "onnx/vision_encoder_q4f16.onnx_data"
+local = "gemma-3-4b-it/onnx/vision_encoder_q4f16.onnx_data"
+size = 441299520
+sha256 = "bfe4452ce2ed9772c3143868a8070b9930cf5a905654f3e3e3a7b8ce45bd2538"
+precision = "q4f16"
+runs_on = "gpu"
+note = "1.1 s per photo on DirectML, 27 to 31 s on the CPU; Gemma terms of use, not Apache or MIT. GPU-rule exception: Gemma's decoder gives no output on DirectML and the app ships DirectML only (decided 2026-12-08), so the decoder runs on the CPU"
+
+# GPU-path files (DirectML runs the cached branch of merged decoder files wrongly).
+
+[[file]]
+role = "describer, decoder first step (GPU path)"
+profile = "both"
+repo = "derived"
+revision = "cut from onnx-community/Florence-2-base d59e079711c57174f29265539fb4cc9f0f335916 onnx/decoder_model_merged.onnx by spikes/py/split_merged.py"
+path = "dec_first.onnx"
+local = "florence2-base/onnx/dec_first.onnx"
+size = 388022895
+sha256 = "2074dc909891ac243f6a300b769ef6ab6e8c1c2f3205c98b79bc32cd260dfde4"
+precision = "fp32"
+runs_on = "gpu"
+note = "derived file: KorpusTech hosts it"
+
+[[file]]
+role = "describer, decoder cached steps (GPU path)"
+profile = "both"
+repo = "derived"
+revision = "cut from onnx-community/Florence-2-base d59e079711c57174f29265539fb4cc9f0f335916 onnx/decoder_model_merged.onnx by spikes/py/split_merged.py"
+path = "dec_cache.onnx"
+local = "florence2-base/onnx/dec_cache.onnx"
+size = 359656526
+sha256 = "ff12d1120cfe54c15291620ca4cd407453b7bfb6fcc64a67144663331d09d4b0"
+precision = "fp32"
+runs_on = "gpu"
+note = "identical text to the CPU on DirectML; 23 ms per token there, 13 on CUDA"
+
+[[file]]
+role = "bengali to english translation, encoder (GPU path)"
+profile = "candidate"
+repo = "Linguonnx/opus-mt-bn-en-onnx"
+revision = "a27d812cbb41d86900b66e85d2b771facd0b6cd6"
+path = "encoder_model.onnx"
+local = "opus-mt-bn-en/onnx/encoder_model.onnx"
+size = 207026806
+sha256 = "07d13bb2e4098fb800e46a466fcf2a1b004a7063c6013a1c203902b691dff025"
+precision = "fp32"
+runs_on = "gpu"
+note = "Apache 2.0"
+
+[[file]]
+role = "bengali to english translation, decoder first step (GPU path)"
+profile = "candidate"
+repo = "Linguonnx/opus-mt-bn-en-onnx"
+revision = "a27d812cbb41d86900b66e85d2b771facd0b6cd6"
+path = "decoder_model_merged.onnx"
+local = "opus-mt-bn-en/onnx/decoder_model_merged.onnx"
+size = 363075973
+sha256 = "e3000f956c983cef9c6db3b5c5efc8a2657f9ca58c85b84b49af1616d8b002c8"
+precision = "fp32"
+runs_on = "gpu"
+note = "only its first-step branch is used on DirectML; the repository's decoder_model.onnx is the same branch alone"
+
+[[file]]
+role = "bengali to english translation, decoder cached steps (GPU path)"
+profile = "candidate"
+repo = "Linguonnx/opus-mt-bn-en-onnx"
+revision = "a27d812cbb41d86900b66e85d2b771facd0b6cd6"
+path = "decoder_with_past_model.onnx"
+local = "opus-mt-bn-en/onnx/decoder_with_past_model.onnx"
+size = 350264754
+sha256 = "a9bfc630990539266efe08c328d4ecb62b9883af56391852c7ad81366ae2c600"
+precision = "fp32"
+runs_on = "gpu"
+note = "correct on DirectML, 190 ms per query; the CPU with the 8-bit file takes 36 ms, so Auto picks the CPU"

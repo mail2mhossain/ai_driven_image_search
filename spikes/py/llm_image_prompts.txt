@@ -1,0 +1,6 @@
+@image D:/MHossain/ai_driven_image_search/spikes/data/photos/img007_41.jpg|Describe this photo in one sentence.
+@image D:/MHossain/ai_driven_image_search/spikes/data/photos/img014_70.jpg|Describe this photo in one sentence.
+@image D:/MHossain/ai_driven_image_search/spikes/data/photos/img007_41.jpg|Does this photo show a woman sitting on a rooftop? Answer yes or no.
+@image D:/MHossain/ai_driven_image_search/spikes/data/photos/img014_70.jpg|Does this photo show a woman sitting on a rooftop? Answer yes or no.
+@image D:/MHossain/ai_driven_image_search/spikes/data/bn_text.png|Write out all the text in this image exactly as it appears, line by line.
+@image D:/MHossain/ai_driven_image_search/spikes/data/bn_sign.png|Write out all the text in this image exactly as it appears, line by line.
