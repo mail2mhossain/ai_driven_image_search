@@ -1,17 +1,55 @@
+# Rust and Tauri build output
 target/
-third_party/
-models/
+**/*.rs.bk
+*.pdb
+spikes/tauri-spike/src-tauri/gen/
+
+# Frontend
 node_modules/
 dist/
+.vite/
+
+# Models and runtime libraries (downloaded, never committed)
+models/
+third_party/
 *.onnx
 *.onnx_data
+*.done
+*.incomplete
+
+# Index data written by the app
 *.vec
-.env
+index.db
+index.db-wal
+index.db-shm
+thumbs/
+
+# Test data and spike output
 spikes/data/
 spikes/out/
-__pycache__/
-*.done
 
-# Source articles (third-party, copyrighted) and generated files
+# Source articles (third-party, copyrighted)
 *.pdf
-spikes/tauri-spike/src-tauri/gen/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Secrets and local settings
+.env
+.env.*
+*.key
+*.pem
+*.pfx
+settings.local.json
+.claude/
+
+# Editors and operating system
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+desktop.ini
+.DS_Store
