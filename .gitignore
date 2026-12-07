@@ -1,0 +1,17 @@
+target/
+third_party/
+models/
+node_modules/
+dist/
+*.onnx
+*.onnx_data
+*.vec
+.env
+spikes/data/
+spikes/out/
+__pycache__/
+*.done
+
+# Source articles (third-party, copyrighted) and generated files
+*.pdf
+spikes/tauri-spike/src-tauri/gen/

@@ -1,0 +1,7 @@
+[workspace]
+resolver = "2"
+members = ["probe", "scale", "heic"]
+exclude = ["tauri-spike"]
+
+[profile.release]
+opt-level = 3

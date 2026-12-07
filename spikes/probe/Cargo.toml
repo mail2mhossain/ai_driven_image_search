@@ -1,0 +1,37 @@
+[package]
+name = "probe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# Same pin and API level as Dobhashi (ONNX Runtime 1.24.x). load-dynamic: the
+# DLL is chosen at run time by full path, never found by name.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "half", "load-dynamic", "directml", "api-24"] }
+half = "2"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp"] }
+anyhow = "1"
+tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
+serde_json = "1"
+fast_image_resize = "5"
+rayon = "1"
+
+[[bin]]
+name = "probe"
+path = "src/main.rs"
+
+[[bin]]
+name = "textprobe"
+path = "src/text.rs"
+
+[[bin]]
+name = "detect"
+path = "src/detect.rs"
+
+[[bin]]
+name = "florence"
+path = "src/florence.rs"
+
+[[bin]]
+name = "decode"
+path = "src/decode.rs"

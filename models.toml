@@ -1,0 +1,155 @@
+# Smriti model manifest. Written in Phase 0 from the files that were tested.
+# Every file is pinned to a repository commit and checked by SHA-256 after download.
+# precision and runs_on are the combinations Phase 0 found correct (docs/PHASE0_RESULTS.md).
+
+[[file]]
+role = "detector"
+profile = "both"
+repo = "onnx-community/rfdetr_small-ONNX"
+revision = "63463b68b200177d1fea7015f11f3cebb0ba4eeb"
+path = "onnx/model.onnx"
+local = "rfdetr-small/onnx/model.onnx"
+size = 114680416
+sha256 = "121cc1476a7b69d865ca4bdc2bca59a3239020d227e4c3f35a811bef81aeb7f1"
+precision = "fp32"
+runs_on = "gpu"
+note = "FP16 file fails or gives wrong boxes on DirectML"
+
+[[file]]
+role = "instance encoder"
+profile = "both"
+repo = "onnx-community/dinov2-base"
+revision = "31ef06cac16d5d301c5930d147002a058c85a5e4"
+path = "onnx/model_fp16.onnx"
+local = "dinov2-base/onnx/model_fp16.onnx"
+size = 173468029
+sha256 = "87c29ffe2530f7178896569f1f16c1c43037c78bda553ba8eb64d17b38b3ce29"
+precision = "fp16"
+runs_on = "gpu"
+note = "224 px for object crops"
+
+[[file]]
+role = "joint encoder, image"
+profile = "standard"
+repo = "onnx-community/siglip2-so400m-patch16-256-ONNX"
+revision = "7881d8f282cbd7cdeac1aca6bed493a36d58e713"
+path = "onnx/vision_model_fp16.onnx"
+local = "siglip2-so400m/onnx/vision_model_fp16.onnx"
+size = 856359102
+sha256 = "f700a9ffcaa976d663ffd8f3eaff249db42fc22cc70d2aa5e29cc4da5e42b5ad"
+precision = "fp16"
+runs_on = "gpu"
+
+[[file]]
+role = "joint encoder, text"
+profile = "standard"
+repo = "onnx-community/siglip2-so400m-patch16-256-ONNX"
+revision = "7881d8f282cbd7cdeac1aca6bed493a36d58e713"
+path = "onnx/text_model_fp16.onnx"
+local = "siglip2-so400m/onnx/text_model_fp16.onnx"
+size = 1416135143
+sha256 = "8193c15f0721d51a3af48f2900fc9cace4c4f746310f4366853cf046e9da9e23"
+precision = "fp16"
+runs_on = "cpu"
+note = "372 ms per query on CPU; correct on DirectML too"
+
+[[file]]
+role = "joint encoder, image"
+profile = "light"
+repo = "onnx-community/siglip2-base-patch16-256-ONNX"
+revision = "d1114256522a37ffa257a0a58017348ab0058db2"
+path = "onnx/vision_model_fp16.onnx"
+local = "siglip2-base/onnx/vision_model_fp16.onnx"
+size = 186131676
+sha256 = "fe9ad8020a6d3d98d394c9be8f07064066135fc2f87ec11692de0b677c0ac4db"
+precision = "fp16"
+runs_on = "gpu"
+
+[[file]]
+role = "joint encoder, text"
+profile = "light"
+repo = "onnx-community/siglip2-base-patch16-256-ONNX"
+revision = "d1114256522a37ffa257a0a58017348ab0058db2"
+path = "onnx/text_model_fp16.onnx"
+local = "siglip2-base/onnx/text_model_fp16.onnx"
+size = 564862230
+sha256 = "80954edffdc689599e5d5bc6a1738380bc9e8139a18e5c8892485f248b6b4890"
+precision = "fp16"
+runs_on = "cpu"
+note = "90 ms per query on CPU"
+
+[[file]]
+role = "describer, image encoder"
+profile = "both"
+repo = "onnx-community/Florence-2-base"
+revision = "d59e079711c57174f29265539fb4cc9f0f335916"
+path = "onnx/vision_encoder_fp16.onnx"
+local = "florence2-base/onnx/vision_encoder_fp16.onnx"
+size = 183972269
+sha256 = "d501af2988bc947b085a35df9dd2d623eb2d62ea1e31a8e60ec65b97a624e54e"
+precision = "fp16"
+runs_on = "gpu"
+
+[[file]]
+role = "describer, token embedding"
+profile = "both"
+repo = "onnx-community/Florence-2-base"
+revision = "d59e079711c57174f29265539fb4cc9f0f335916"
+path = "onnx/embed_tokens_fp16.onnx"
+local = "florence2-base/onnx/embed_tokens_fp16.onnx"
+size = 78780353
+sha256 = "eed0b956736e10822e2ac5d7e6cad8856b583c7163a4b075fb9a892b69d72c16"
+precision = "fp16"
+runs_on = "cpu"
+
+[[file]]
+role = "describer, encoder"
+profile = "both"
+repo = "onnx-community/Florence-2-base"
+revision = "d59e079711c57174f29265539fb4cc9f0f335916"
+path = "onnx/encoder_model_fp16.onnx"
+local = "florence2-base/onnx/encoder_model_fp16.onnx"
+size = 86747414
+sha256 = "ef4ea18ac2a7e3c06268b57fcda9e36266032dd841b3d78171709e1de05f9e6f"
+precision = "fp16"
+runs_on = "cpu"
+note = "garbage on DirectML"
+
+[[file]]
+role = "describer, decoder"
+profile = "standard"
+repo = "onnx-community/Florence-2-base"
+revision = "d59e079711c57174f29265539fb4cc9f0f335916"
+path = "onnx/decoder_model_merged.onnx"
+local = "florence2-base/onnx/decoder_model_merged.onnx"
+size = 388421910
+sha256 = "6d6e1266d7f94f5d4ec9cc07d9c1f7b3e47049c9b0de7bbe82a91e62dfd152af"
+precision = "fp32"
+runs_on = "cpu"
+note = "garbage on DirectML; the FP16 merged decoder is malformed upstream"
+
+[[file]]
+role = "describer, decoder"
+profile = "light"
+repo = "onnx-community/Florence-2-base"
+revision = "d59e079711c57174f29265539fb4cc9f0f335916"
+path = "onnx/decoder_model_merged_quantized.onnx"
+local = "florence2-base/onnx/decoder_model_merged_quantized.onnx"
+size = 98177854
+sha256 = "7ffecf4dd98784308878fd52a7f95ed64f5ed025b4785f6f105450be8fe2be04"
+precision = "int8"
+runs_on = "cpu"
+note = "about 7 ms per token"
+
+[[file]]
+role = "caption text encoder"
+profile = "both"
+repo = "Xenova/bge-m3"
+revision = "4de13258303883538bd53b696b452bf8099f0858"
+path = "onnx/model_fp16.onnx"
+local = "bge-m3/onnx/model_fp16.onnx"
+size = 1133992936
+sha256 = "4f1a646a3d4f39985589e9991a717044ede8278617fe55e3d246838bc05055e9"
+precision = "fp16"
+runs_on = "cpu"
+note = "correct on DirectML too"

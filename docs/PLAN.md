@@ -1,0 +1,733 @@
+# Smriti (স্মৃতি) — AI-Driven Image Search: Phase-wise Development Plan
+
+Date: 2026-12-07. Stack: **Rust + Tauri 2**. Companion to [ARCHITECTURE.md](ARCHITECTURE.md)
+(the design) and `reports/AI image search models and designs.md` (the research behind it).
+
+Eight fixed requirements shape this plan:
+
+1. **Rust + Tauri 2.** All logic, inference, storage and network calls are in Rust. The webview
+   (React + TypeScript) only renders and sends commands. Tauri 3 is still alpha and is not used.
+2. **Local by default, API by setting.** Every model runs inside the app itself, as in Dobhashi
+   (`D:\MHossain\AutoDubbing`): no Ollama, no LM Studio, no Python, no separate server. Each role
+   that a hosted API can serve also has an API engine, from **Anthropic, Google Gemini or OpenAI**
+   only, with the user's own key. Settings decide which engine each role uses, and every default
+   is the local one. The app is complete and fully usable with no network and no keys.
+3. **One index per folder.** The user selects a folder; each folder has its own database, vectors
+   and thumbnails. Search runs within the selected folder or folders.
+4. **Windows first, macOS later.** Phases 0 to 8 ship on Windows; Phase 9 is the macOS port. The
+   code is kept portable throughout so that port is a phase, not a rewrite.
+5. **English and Bengali queries.** The default models are the multilingual ones, and Bengali
+   queries are part of the test set from the first search phase.
+6. **Folders of about 50,000 photos.** The largest single folder is expected to hold about 50,000
+   photos, which is about 350,000 indexed items. Memory, indexing time and search speed are
+   designed and tested for that size from Phase 2, not left to the tuning phase.
+7. **Public freeware.** The app will be distributed free of charge by KorpusTech at
+   korpustech.com/tools, like Shruti and Dobhashi: closed source, an installer other people run
+   on their own PCs. So every model and library must allow that (no AGPL, GPL or non-commercial
+   licences, even as a fallback), the app must work on PCs unlike the development laptop (any
+   graphics card, or none), and it ships with freeware terms and a third-party notices file as
+   Dobhashi does.
+8. **HEIC photos are supported** from the first version, alongside JPEG, PNG, BMP and WebP.
+
+Nothing here has been measured on the target laptop (RTX 3050 Ti, 4 GB VRAM). Phase 0 exists to
+replace the estimates in the architecture document with measurements.
+
+---
+
+## 1. Local and API support by role
+
+Two kinds of engine, chosen per role in Settings:
+
+| Engine | What it is | Network |
+|---|---|---|
+| **On this PC** (default for every role) | ONNX models run inside the app through `ort`, downloaded from Settings → Models on this PC | none |
+| **API** | Anthropic, Google Gemini or OpenAI, with the user's own key | internet |
+
+| Role | On this PC (default) | API | Phase |
+|---|---|---|---|
+| Object detection | RF-DETR Small | none | 2 |
+| Instance embedding (same object) | DINOv2-base | none: no such API exists | 2 |
+| Joint image-text embedding | SigLIP 2 So400m/16 (multilingual) | Gemini multimodal embeddings, as an extra space. Anthropic and OpenAI offer no image embedding | 2, 6 |
+| Caption text embedding | BGE-M3 (multilingual) | OpenAI and Gemini text embeddings, as an extra space. Anthropic offers none | 4, 6 |
+| Describe: caption, OCR, tags | Florence-2-base | Claude, Gemini, GPT (their small, cheap vision models) | 4 |
+| Grounding: box for a phrase | Florence-2-base | Gemini documents native box output; Claude's and GPT's coordinates are approximate | 5 |
+| Query understanding: rewrites and filter extraction | rules; optionally the in-app language model below | any of the three; only the query text leaves the machine | 5 |
+| Reranking the top results | off; optionally the in-app language model below | a vision model from any of the three, over thumbnails | 5 |
+
+**The optional in-app language model.** Three jobs have no small specialised model: understanding
+a free-form query, reranking results by looking at them, and reading Bengali text inside a photo.
+With no local server allowed, the local engine for these is a language model run inside the app.
+The candidate is Gemma 3 4B (ONNX, 4-bit, about 3 GB), which Dobhashi already runs through the
+same `ort` version for translation. What is proven there is text in, text out, on the CPU, at
+several seconds per request; it gave wrong output under DirectML. Its image input from Rust is
+not proven. Phase 0 tests both uses. The outcomes:
+
+- Text use works (expected): query understanding gets a local model engine beside the rules.
+- Image use works: reranking, richer captions and Bengali text reading get a local engine too.
+- Image use fails: those three stay as rules or Florence-2 locally, and their better engine is an
+  API. Bengali text in images is then searchable only with an API describer, or with a dedicated
+  local OCR model if Phase 0 finds one that reads Bengali.
+
+Where API support is deliberately absent:
+
+- **Detection and instance embedding** stay local. No hosted service offers an instance embedding,
+  and detection is fast locally and would cost one call per photo for nothing.
+- **API embeddings are supported but never the default,** and come with a hard constraint: query
+  and index vectors must come from the same model. An API embedding space therefore needs every
+  photo sent once, cannot be searched offline, and has to be rebuilt if the provider retires the
+  model. The local SigLIP 2 space is always built as well, so search never depends on the network.
+
+### Rules that apply to every engine
+
+These follow Dobhashi, so the two apps behave the same way.
+
+- **Settings decide.** Settings → Engines has one picker per role (engine and model). Every
+  default is "On this PC". A folder is indexed with the engines set at the time, and each caption
+  and vector records which engine and model wrote it.
+- **One engine per run, never a silent switch.** An indexing step runs with the engine chosen for
+  it. If an API fails, the job pauses and says what happened and what to do; it does not quietly
+  continue with another engine. The one exception is at search time: if API query understanding
+  or reranking fails or times out, the local result is shown, with a visible note.
+- **The local index is always complete.** Detection and both embeddings are always local, so a
+  folder is searchable with no network whatever the other settings are.
+- **Models are downloaded from inside the app** (Settings → Models on this PC), never packed in
+  the installer. Each file is pinned to a commit and checked against its SHA-256; a stopped
+  download continues. A role whose model is not yet downloaded offers the download.
+- **Keys live in the OS credential store** (Windows Credential Manager through the `keyring`
+  crate). The UI can save a key, delete it and ask whether one exists; it never reads a key back.
+- **Spending limit.** A paid run shows the photo count and an estimate from list prices, and asks
+  first when the estimate is over the limit set in Settings.
+- **Confirmation per folder** the first time a folder's photos would be sent to an API. Query text
+  sent for understanding is a separate switch.
+- **Thumbnails only.** Images are downscaled and re-encoded before sending, which also removes
+  EXIF and GPS.
+- **Processor settings.** Settings → Processor has the graphics card (automatic or off) and CPU
+  threads, as in Dobhashi.
+- **Retention stated at the key field.** The cheapest batch routes are excluded from zero data
+  retention at Anthropic and OpenAI; the settings screen says so.
+
+---
+
+## 2. Phase overview
+
+| Phase | Name | Outcome for the user | Size |
+|---|---|---|---|
+| 0 | Spikes and toolchain | Nothing visible; every risky piece proven or replaced | L |
+| 1 | Foundation | Add folders, each with its own index; switch between them; see a thumbnail gallery with dates and places | M |
+| 2 | Local index and both searches | Search the selected folder by text (English or Bengali) and by image, fully offline, sized for 50,000 photos | L |
+| 3 | Settings, engines and API clients | Pick an engine per role in Settings; save an Anthropic, Gemini or OpenAI key and test it; manage downloaded models | M |
+| 4 | Captions, OCR and keyword search | Text inside images and descriptions become searchable, written by a local model or an API | L |
+| 5 | Filters, localization, query understanding, events, reranking (in two parts) | "beach 2023 cox's bazar" works; queries with several parts work; photos are grouped into events; boxes on results; optional smarter ranking | L |
+| 6 | API embedding spaces | Optional Gemini or OpenAI embedding spaces alongside the local ones | S |
+| 7 | Hardening and packaging | Installer, resume after crash, folder watching | M |
+| 8 | Scale and tuning | Decisions from measurements; folders beyond 50,000 photos stay fast | M |
+| 9 | macOS port | The same app on macOS | M |
+
+Sizes are relative (S < M < L), not dates. Phases 0 to 2 depend on each other in order. Phase 3
+can start as soon as Phase 1 is done and run alongside Phase 2. Phases 4 and 5 need 2 and 3.
+Phase 6 needs 3 and 4. A gold set of labelled queries starts in Phase 2 and is re-run at the end
+of every later phase.
+
+```mermaid
+flowchart LR
+  P0[0 Spikes] --> P1[1 Foundation]
+  P1 --> P2[2 Local index + searches]
+  P1 --> P3[3 Settings, engines, API clients]
+  P2 --> P4[4 Captions, OCR, keywords]
+  P3 --> P4
+  P4 --> P5[5 Filters, localization,\nquery understanding, events, reranking]
+  P4 --> P6[6 API embedding spaces]
+  P5 --> P7[7 Hardening + packaging]
+  P6 --> P7
+  P7 --> P8[8 Scale + tuning]
+  P8 --> P9[9 macOS port]
+```
+
+---
+
+## 3. Phases
+
+### Phase 0 — Spikes and toolchain
+
+**Goal:** prove each risky piece in isolation before any application code depends on it.
+
+The phase has two parts. **Part A comes first and blocks Phase 1 and 2**: the runtime, the five
+local models, parity, scale, HEIC decoding and the Tauri window. All of it is local and needs no keys. **Part B does not block them** and can run alongside Phase 1:
+the in-app language model, the Bengali OCR search, the CUDA comparison, and the API requests,
+which the user runs with their own keys. Part B must be finished before Phase 3 ends.
+
+Tasks, part A:
+
+- [ ] A development-only Python environment (conda) with PyTorch and transformers, for the ONNX
+      exports and the reference outputs the parity tests compare against. Python is a build-time
+      tool here; nothing of it ships.
+- [ ] A test set: about 1,000 real photos from one of the user's folders, including phone
+      photos, screenshots and a few images with Bengali and English text in them.
+- [ ] Install `tauri-cli`; `git init` the project.
+- [ ] `spike-ort`: load ONNX Runtime with `ort =2.0.0-rc.15` and `load-dynamic`, by full path
+      from the app folder (an older `onnxruntime.dll` in System32 is otherwise picked up); probe
+      DirectML and CPU with `.error_on_failure()` and print which one registered. Start from
+      Dobhashi's working setup on this same laptop: Microsoft's DirectML build of ONNX Runtime
+      1.24.4 with `DirectML.dll` shipped beside the exe. There, DirectML ran several models 8 to
+      16 times faster than the CPU with the same output, ran two small models slower, and gave
+      wrong output for Gemma. So every model here is checked on DirectML for both speed and
+      correct output, not assumed.
+- [ ] Obtain ONNX files for each default model (existing exports where they exist, a one-time
+      Python export where they do not) and write a `models.toml` manifest with SHA-256.
+- [ ] Run each model from Rust on raw `ort`, with pre- and post-processing written by hand:
+      RF-DETR Small (and D-FINE-S as second candidate), DINOv2-base, SigLIP 2 So400m/16 and B/16
+      image and text towers, BGE-M3, Florence-2-base caption, OCR and phrase grounding.
+- [ ] Parity: compare every Rust output with the Python reference for the same image and text;
+      compare FP16 with FP32; compare a SigLIP 2 vector made from the 512 px thumbnail with one
+      made from the full image (this decides whether pass 1a can use thumbnails).
+- [ ] Bengali checks on a small hand-made set: SigLIP 2 So400m against B/16 on Bengali and
+      English queries; BGE-M3 matching Bengali queries to English captions; Florence-2 OCR on
+      Bengali text in an image; FTS5 `unicode61` against `trigram` on Bengali words.
+- [ ] Measure milliseconds per item and peak VRAM for each model under DirectML and CPU, and
+      with the pass 1 set loaded together; DINOv2 at 518 px and at 224 px; the SigLIP 2 text
+      tower on the CPU. From these, project pass 1a, pass 1b and pass 2 for 50,000 photos.
+- [ ] `spike-scale`: a flat index of 350,000 random vectors per space (the size of a 50,000-photo
+      folder) in f32 and f16: memory, load time and query time on this CPU.
+- [ ] `spike-tauri`: minimal Tauri 2 window that calls one Rust command and shows a local image
+      through the asset protocol, including a file with a Bengali name.
+- [ ] `spike-heic`: decode iPhone HEIC files through Windows' own image codecs (Windows Imaging
+      Component), inside the platform module. Check whether this laptop has the HEIF and HEVC
+      extensions installed, whether rotation is applied, what a multi-image file (burst, Live
+      Photo) returns, and how long a decode takes. If the codecs are missing on a PC, the app
+      has to say so; the alternative of shipping the `libheif` decoder (LGPL, and HEVC is
+      patent-licensed) is weighed here and decided before Phase 1.
+
+Tasks, part B:
+
+- [ ] CUDA comparison: install CUDA 13.2+ and cuDNN 9.23+ and the CUDA build of ONNX Runtime
+      (a separate build from the DirectML one), and repeat the timings.
+- [ ] `spike-llm`: the optional in-app language model. Run Gemma 3 4B (ONNX, 4-bit) through
+      `ort` as Dobhashi does; ask it to turn English and Bengali queries into filters and a visual
+      query as JSON; then try its image input on one thumbnail (caption, Bengali text reading,
+      "does this photo match the query"). Record seconds per request and memory.
+- [ ] Look for a small local Bengali-to-English translation model with a usable licence and an
+      ONNX export, and test it on the Bengali queries that failed on SigLIP 2 (Phase 0 part A
+      found Bengali queries clearly weaker than their English versions).
+- [ ] Look for a dedicated local OCR model that reads Bengali and has a usable licence and ONNX
+      export; test one if found.
+- [ ] `spike-api`: a small Rust program with `reqwest` that sends one thumbnail and a caption
+      prompt to Anthropic, Gemini and OpenAI, one image to Gemini's embedding endpoint and one
+      text to OpenAI's, reading keys from environment variables. **The user runs it with their
+      own keys** and passes back the output; the developer side writes the code and checks it
+      against recorded responses only, and never handles a key.
+
+Local and API in this phase: both are exercised once, outside the app, so Phase 3 starts from
+working request code and a known answer on the in-app language model.
+
+**Deliverables:** a `spikes/` workspace; `docs/PHASE0_RESULTS.md` with the timing and VRAM table,
+parity results and a go or no-go for each default model.
+
+**Exit check, part A:** one CLI run prints detections, both image vectors, a text vector, a
+caption, OCR text and a grounded box for a test image, each matching the Python reference; the
+350,000-item index answers a query within the memory and time recorded; the projected indexing
+times for 50,000 photos are written down. **Part B:** the same caption request succeeds against
+each API when the user runs it with their keys, and the in-app language model has a recorded yes or no per role.
+
+**Decision points:** DirectML or CUDA as the default provider on this machine (DirectML ships as
+two small DLLs; CUDA needs a multi-gigabyte runtime on every PC, so CUDA has to win clearly);
+RF-DETR or D-FINE; SigLIP 2 So400m or B/16 as the default; the DINOv2 input size for object
+crops; whether pass 1a can embed from thumbnails; f16 or f32 vectors; FP16 or FP32 for each
+model; whether the in-app
+language model is offered, and for which roles; how Bengali text in images will be read; whether
+the Florence-2 generation loop is solid enough to be the local describer (if not, the local
+describer slips, Phase 4 starts with API describers only, and "all local by default" then holds
+for search but not for captions until it is fixed).
+
+**Decided so far** (measurements in `PHASE0_RESULTS.md`): vectors are stored as f16 with exact
+flat search; DINOv2 runs at 224 px on object crops; every session is created with fixed input
+shapes; the detector uses its FP32 file and the DINOv2 and SigLIP 2 B/16 encoders their FP16
+files; pass 1a embeds from the decoded pixels and not from the saved thumbnail file. Still
+open: real iPhone HEIC files, and all of part B. HEIC decoding through Windows' own codecs
+works from Rust (about 430 ms for 12 megapixels, six times a JPEG). The text tower is loaded in
+the background at start-up, because its first read from a hard disk took most of a minute.
+SigLIP 2 So400m stays the standard model: on 38 images it put the right one first for 6 of 7
+English and 4 of 7 Bengali queries, against 4 and 2 for B/16. Bengali is weaker than English on
+both, so the English-version step in Phase 5b is a necessity, and part B also looks for a small
+local Bengali-to-English translation model so that the all-local default has it.
+
+Also decided: **the Florence-2 generation loop works from Rust**, so Florence-2 stays the local
+describer and grounder and "all local by default" holds for captions too. Its image encoder
+runs on the GPU and its encoder and decoder on the CPU, because on DirectML they give
+garbage text and are slower. Florence-2 does not read Bengali, so Bengali text in photos depends on
+part B. BGE-M3 matched Bengali scene descriptions to English captions with a wide margin and
+is correct in FP16 on DirectML. The keyword tables use `unicode61` with the mark categories.
+Pass 2 is the slow pass: about 9 hours of short captions for 50,000 photos with the FP32
+decoder and about 7 with the 8-bit one (the FP16 decoder is three times slower on the CPU and is
+not used). Detailed captions invent details in every variant. That sets
+the order of work in Phase 4.
+
+---
+
+### Phase 1 — Foundation
+
+**Goal:** the application skeleton, the system of record, and a gallery.
+
+Tasks:
+
+- [ ] Cargo workspace: `core`, `store`, `inference`, `providers`, `pipeline`, `cli`, `src-tauri`; `ui/`
+      with Vite + React + TypeScript; typed commands with `tauri-specta`.
+- [ ] `store`: `app.db` with the folder registry and migrations; one index directory per
+      folder (`index.db`, thumbnails, vector cache) with the schema from ARCHITECTURE.md section 4
+      (`assets`, `files` with folder-relative paths, `items`, `assets_fts`, `spaces`, `meta`);
+      WAL mode, single writer per index.
+- [ ] Folder lifecycle: add (refusing a folder inside or containing an existing one), remove
+      (deletes only that index directory), relocate (path changed, index kept), missing-folder state.
+- [ ] A platform module for paths, credential storage and the execution-provider probe; no
+      Windows-only API outside it. A macOS compile check needs a Mac or a hosted macOS build
+      runner (the Tauri crates cannot be checked for macOS from Windows), so it starts when the
+      repository has a remote with CI; until then the module boundary is the safeguard.
+- [ ] Scanner and three-level guard: path/size/mtime, BLAKE3, pHash near-duplicate alias.
+- [ ] Decode JPEG, PNG, BMP, WebP and HEIC (HEIC by the route chosen in Phase 0, through the
+      platform module; a multi-image HEIC yields its primary image). EXIF orientation applied once; EXIF date, camera and GPS; offline reverse
+      geocoding from a bundled GeoNames table, cut down at build time to cities with their
+      English and Bengali names; 512 px JPEG thumbnails at quality 85. Resizing uses the
+      `fast_image_resize` crate (Phase 0: 16 times faster than the `image` crate's resize, and
+      the pure-Rust WebP encoder is lossless only). HEIC comes out of the Windows codec already
+      upright, so orientation is not applied to it again.
+- [ ] The scanner counts files it cannot decode (RAW, video, and HEIC on a PC without the
+      codec) by type, and the Folders screen shows the count and, for HEIC, what to install.
+- [ ] Bounded-channel pipeline skeleton with pause, cancel and per-asset errors; progress is
+      saved as it goes, so a 50,000-photo folder can be indexed over several sessions.
+- [ ] Tauri shell: asset protocol scoped to thumbnails and added folders, strict CSP, `dialog` and
+      `opener` plugins only; progress over channels.
+- [ ] UI: Folders screen (add, remove, relocate, per-folder status, progress, error list), a
+      folder switcher visible on every screen, and a virtualized gallery of the selected folder.
+
+Local and API in this phase: none; no model is involved.
+
+**Deliverable:** an installable dev build that catalogues a folder.
+
+**Exit check:** adding a 1,000-image folder shows thumbnails with date and place; a generated
+50,000-file folder is catalogued and its gallery scrolls smoothly; a second run skips every file; a renamed file is recognised without re-processing; a rotated
+phone photo shows upright, in JPEG and in HEIC; files with Bengali names and paths longer than 260 characters work; a second folder gets a separate index, and removing it leaves the first untouched.
+
+---
+
+### Phase 2 — Local index and both searches
+
+**Goal:** complete offline search with the local models only, at the size of a 50,000-photo
+folder.
+
+Tasks:
+
+- [ ] `inference`: the actor thread that owns all `ort` sessions, a two-level priority queue
+      (search before indexing), lazy load and unload, model download on first run (pinned
+      files, SHA-256 checked, resumable).
+- [ ] Traits `Detector`, `InstanceEncoder`, `JointEncoder` with the local implementations.
+- [ ] Indexing pass 1a: whole-image SigLIP 2 vector for every photo, so text search over whole
+      photos works first. One decode per photo feeds both the thumbnail writer and the model;
+      the model never reads the saved thumbnail file (Phase 0: re-compression moves the vector).
+- [ ] Precision per model in `models.toml` (the detector is FP32, the encoders FP16), and the
+      self-test: on first use of a model on a PC, run a built-in image and compare with the
+      reference output in the manifest; on mismatch fall back to FP32, then to the CPU.
+- [ ] Indexing pass 1b: detect → up to 8 objects → SigLIP 2 vectors for the crops and DINOv2
+      vectors for the whole image and the crops → write `items`, `sem_vec`, `inst_vec`, `classes`.
+- [ ] Models download in the order they are needed (detector, SigLIP 2, DINOv2 first), with the
+      total size shown before the download starts.
+- [ ] `VectorIndex` trait with the exact flat implementation for the `sem` and `inst` spaces,
+      one set per folder, as memory-mapped cache files rebuilt from `index.db` when missing, with
+      an allowed-set filter. Only the selected folders are loaded. Vectors are stored as f16
+      (about 1.5 GB for a 50,000-photo folder against about 2.9 GB in f32), unless Phase 0
+      showed a recall loss.
+- [ ] Object cap per photo as a setting, with its default chosen from the gold set and the
+      memory numbers.
+- [ ] A folder is searchable while it is still being indexed (the vector cache is written in
+      segments that search also scans); results cover what is done so far and the UI says how
+      much that is. Search by image is offered once pass 1b has started.
+- [ ] Search scope: one selected folder, or several merged by similarity score before fusion;
+      folders on a different model profile are reported as excluded.
+- [ ] `core`: collapse per asset, `Fusion` trait with `WeightedRrf`, `why_matched`.
+- [ ] Search by text over the `sem` space (query lowercased); search by image with DINOv2 and
+      SigLIP 2 lists, the Exact match ↔ Similar scene weight, Whole Scene and Objects Only modes.
+- [ ] UI: Search by text and Search by image screens, result grid, stored object boxes as overlays.
+- [ ] `eval/`: a gold set of 30 to 100 queries across types (object, scene, text-in-image, exact
+      duplicate), each in English and in Bengali, with relevance labels; `cli eval` reporting recall@10 and MRR
+      per type; `cli bench` for throughput.
+
+Local and API in this phase: local only. The trait boundaries created here are the ones the API
+engines plug into.
+
+**Deliverable:** a working offline image search app.
+
+**Exit check:** an indexed image returns itself at rank 1 in image search; text queries return
+sensible results on the 1,000 images in English and in Bengali; a 50,000-photo folder (real, or
+generated to that item count) loads and answers a text query, with memory, load time and query
+time recorded; gold-set numbers and pass 1a and 1b throughput are recorded as the baseline every
+later phase is compared against, with the projected times for 50,000 photos.
+
+---
+
+### Phase 3 — Settings, engines and API clients
+
+**Goal:** one place where the engine for each role is chosen, keys are kept, models are managed
+and API calls are made, before any feature depends on it. Can run alongside Phase 2.
+
+Tasks:
+
+- [ ] Settings file (`settings.json` in the app's config folder, as Dobhashi's `prefs.json`): one
+      `Choice { engine, model }` per role, the spending limit, graphics card (auto or off) and CPU
+      threads, the switch for sending query text to an API (off), GPS storage and the object
+      cap. Defaults are all `local`. Values from an older or hand-edited file are brought
+      back into range on load.
+- [ ] `providers` crate: API implementations of the role traits `Describer`, `Grounder`,
+      `Reranker` and `QueryRewriter` (one trait per role, shared with the local models), each
+      returning typed results plus provenance; an engine
+      registry where each engine states its kind (local or API), its models, its price per unit
+      and, for local engines, the model files it needs. A new engine is one file plus one
+      registry line.
+- [ ] Three API clients on `reqwest`, hand-written and small: Anthropic Messages, Google Gemini
+      (also its box output and multimodal embeddings) and OpenAI (also its text embeddings). No
+      other provider and no custom endpoint.
+- [ ] Routing: each role resolves to the engine in Settings. No silent switch; the search-time
+      exception for query understanding and reranking is implemented here, with timeouts,
+      bounded retries with backoff, and a concurrency limit per API.
+- [ ] Key storage in the OS credential store through `keyring`: save, delete, exists. Keys are
+      never serialised to the UI or to files.
+- [ ] Outbound image policy in one function: downscale, re-encode, strip metadata, check the
+      folder's confirmation. Nothing else in the codebase may send image bytes.
+- [ ] Usage ledger: requests, tokens and estimated cost per API, per day; the spending-limit
+      check before a paid run.
+- [ ] UI: Settings → Engines (picker per role), API keys (with the retention notice beside each
+      field and a Test button), Models on this PC (size, download, verify, delete), Processor,
+      Spending.
+- [ ] Tests against recorded responses, so CI needs no keys or network.
+
+Local and API in this phase: this is the phase that makes the choice possible. The Test button
+beside each key sends a sample image shipped with the app and shows the reply.
+
+**Deliverable:** engine selection that works end to end, with no feature using it yet.
+
+**Exit check:** with fresh settings every role shows "On this PC"; the API clients pass their
+recorded-response tests; the user, with their own keys saved in Settings, gets a caption for the
+sample image back from each API; with the network disabled the app
+starts, searches, and reports the API as unreachable without errors.
+
+---
+
+### Phase 4 — Captions, OCR and keyword search
+
+**Goal:** the text side of the index, written by the describer set in Settings (Florence-2 on
+this PC unless changed).
+
+Tasks:
+
+- [ ] Local `Describer`: Florence-2-base caption and OCR in the inference actor, ported from
+      the Phase 0 spike (`spikes/probe/src/florence.rs`): image encoder on the GPU, encoder and
+      decoder on the CPU (Phase 0: garbage and slower on DirectML); greedy decoding with the
+      no-repeat rule. The manifest names the exact tested file per part, including the
+      repaired merged decoder if that variant is chosen.
+- [ ] Decoder file: FP32 for the standard profile (same text as the reference, 15 to 20 ms per
+      token), 8-bit for the light profile (about 7 ms per token). On the gold set, compare
+      search quality with 8-bit captions against FP32 captions; if equal, 8-bit becomes the
+      standard.
+- [ ] API `Describer` for Anthropic, Gemini and OpenAI: one structured prompt returning caption,
+      visible text and tags as JSON, validated and repaired or rejected.
+- [ ] In-app language model as a second local describer, only if Phase 0 proved its image input.
+- [ ] Bengali text in images, by the route chosen in Phase 0: the in-app language model, a
+      dedicated local OCR model, or an API describer, with Florence-2 OCR used for Latin script.
+      If no local route exists, the UI says that Bengali text in photos needs an API describer.
+- [ ] Indexing pass 2, whole images only: describe → store `caption`, `ocr_text`, `tags` (API
+      describers only), `text_model` →
+      caption embedding on CPU → `cap` space → `assets_fts`.
+- [ ] Pass 2 order, because it is the slow pass (Phase 0: 0.5 to 0.7 s per short caption, 7 to
+      9 hours for 50,000 photos): a short caption for every photo first; text reading only for
+      photos whose image type is screenshot, document or text-heavy; detailed captions as an
+      optional later sweep. The UI shows the estimate and what each stage adds to search.
+- [ ] `assets_fts` and `events_fts` use `unicode61 categories 'L* N* Co Mn Mc'`, and Bengali
+      query words go in as prefix queries (Phase 0: the default tokenizer splits Bengali words
+      at every vowel sign).
+- [ ] Job control: pass 2 over 50,000 photos takes hours on any engine, so it is resumable,
+      pausable and runs behind search. For paid describers: cost estimate against the spending
+      limit before start. Batch endpoints, with the retention trade-off shown, are the last
+      task of the phase and are dropped if time is short.
+- [ ] Re-describe selected folders with a different engine without touching the vectors.
+- [ ] Text search becomes three lists (SigLIP 2, caption embedding, FTS5 over caption, OCR,
+      classes, file name, place) with sanitised FTS5 input.
+- [ ] `ScoreFusion` as the second `Fusion` implementation.
+- [ ] UI: second progress bar, caption and OCR text in the detail panel with their source model,
+      snippets in "why it matched".
+
+Local and API in this phase: describing photos works on this PC with no setup (Florence-2, the
+default), or through Anthropic, Gemini or OpenAI, which is faster and writes richer captions and
+costs about $5 to $20 for a 50,000-photo folder on the cheapest models by list price.
+
+**Deliverable:** searchable captions and text-in-image.
+
+**Exit check:** a query for words printed inside a photo finds it; gold-set results recorded for
+SigLIP 2 alone, plus captions, plus FTS5, with RRF and with score fusion, and separately for
+local and API captions on the same sample of photos. Fusion method and list
+weights are chosen from these numbers.
+
+---
+
+### Phase 5 — Filters, localization, query understanding, events and reranking
+
+**Goal:** queries that mix what, when and where; boxes on results; events; optional
+model-assisted ranking.
+
+This phase grew with the additions from the two articles, so it is built in two parts. **5a**
+needs no language model and ships first: the rule-based parser, filters, image type, grounding
+and region select. **5b** follows: language-model query understanding, compound queries, events
+and reranking. 5b can be cut or postponed without touching 5a.
+
+Tasks (5a: the parser, image type, filters, `Grounder`, region select; 5b: the rest):
+
+- [ ] Rule-based query parser: years, months, date ranges, place names from the folder's own
+      values, camera names → filters; the rest is the visual query. Bengali digits and month
+      names are normalised, and place names match through GeoNames alternate names.
+- [ ] English version of a Bengali query: the `QueryRewriter` call below also returns an English
+      version when the query is Bengali; both are searched and fused. Checked on the gold set:
+      Bengali queries with and without it.
+- [ ] LLM `QueryRewriter` (the in-app language model if Phase 0 kept it, or an API): one call returning filters, a cleaned visual
+      query and up to two caption-style rewrites as JSON; constrained so it cannot add entities or
+      numbers that were not in the query; rule-based result used on timeout or invalid output.
+- [ ] Compound queries: the same call also returns up to three sub-queries when the query has
+      several parts ("daughter in a red dress on the beach at sunset" → the person and dress, the
+      beach, the sunset). Each sub-query is searched on its own, the lists are collapsed per
+      photo and fused, and photos that match every part rank above photos that match one. With
+      rules only there is no splitting. The idea comes from the MeMo article
+      (`no_chunking_no_vector.pdf`), where a planning model breaks a question into smaller ones.
+- [ ] Events: group a folder's photos by gaps in time and distance into events (a trip, a
+      party, a day out), stored in `index.db` (`events`, `assets.event_id`). Each event gets a
+      summary: by default built without a language model, from its date range, place and the
+      most frequent caption words and object classes; with an LLM engine, one written sentence.
+      Regrouping is incremental when photos are added or removed.
+- [ ] Event summaries in search (FTS5 over the summaries): a matching event gives a small bonus
+      to its photos that are already in another list, and is shown as a row above the results
+      that opens the event. It is not a ranked list of its own, since one large event would fill
+      it with hundreds of photos of equal rank. "Why it matched" names the event.
+- [ ] UI: an Events view of the selected folder, and "more from this event" on a result.
+- [ ] Image type: label each image as photo, screenshot, document or graphic by comparing its
+      stored whole-image SigLIP 2 vector with the text vectors of a few fixed label phrases, and
+      store the label and its margin in `assets.kind`. No new model and no re-embedding; it runs
+      over the vectors already in the index. Images with a small margin stay unlabelled. Exposed
+      as a filter chip ("screenshots only", "hide documents") and understood by the query parser
+      in English and Bengali. Accuracy is checked on a hand-labelled sample of a few hundred
+      images before the filter is shown by default.
+- [ ] Filters as SQL producing the allowed set; `facets()` for years, places and cameras; filter
+      chips in the UI that the user can remove.
+- [ ] `Grounder`: local Florence-2 phrase grounding, plus a Gemini implementation (Claude and
+      GPT only if their boxes prove usable); lazy, only for visible results that matched as whole images, streamed to
+      the UI and cached per asset and query.
+- [ ] `Reranker`: an optional step, off by default, that gives the top 20 thumbnails and the
+      query to a vision model (an API, or the in-app language model if its image input and speed
+      allow) and reorders them; results appear first and reorder afterwards.
+- [ ] Region select on the query image in search by image.
+
+Local and API in this phase: query understanding defaults to rules and grounding to Florence-2,
+both on this PC; each can be switched to an API in Settings. Reranking is off by default; it has
+a local engine only if the in-app language model passed Phase 0, and otherwise needs an API.
+Event grouping and the default summaries need no language model. Compound-query splitting needs
+an LLM engine (in-app or API).
+
+**Deliverable:** natural queries with filters, and boxes that explain matches.
+
+**Exit check:** "beach 2023" and "সমুদ্র সৈকত ২০২৩" restrict to 2023 with the rules alone and with an LLM engine; boxes appear on
+visible results within a few seconds (end of 5a). For 5b: gold-set numbers with and without
+reranking, with its added latency recorded, so the default can be decided. The gold set gains compound queries and
+event-level queries, and results are recorded with and without sub-query splitting and with and
+without the event bonus; each stays on by default only if it helps.
+
+---
+
+### Phase 6 — API embedding spaces
+
+**Goal:** optional embedding spaces from an API, next to the local ones. This is the smallest
+phase and the first to drop if time is short: it adds nothing the local index lacks except a
+possible quality gain that has not been measured.
+
+Tasks:
+
+- [ ] A `JointEncoder` implementation for Gemini multimodal embeddings, as an additional joint
+      space stored in `extra_vecs` (flat
+      per-image price, about $6 for a 50,000-photo folder at list price). Anthropic and OpenAI
+      have no image embedding, so there is nothing to build for them here.
+- [ ] `TextEncoder` implementations for OpenAI and Gemini text embeddings, as an additional
+      caption space, each
+      with its own name and dimension.
+- [ ] Space management: create, build in the background, show coverage, switch the active space
+      per search type, delete. The local spaces cannot be deleted.
+- [ ] Search routing: the space chosen in Settings is used when it is complete and the API is
+      reachable; otherwise the local space answers, with a visible note.
+- [ ] Stale-space handling when a provider retires or changes a model.
+
+Local and API in this phase: the constraints are shown when a space is created: every photo in
+the folder is sent once, the space cannot be searched offline, and it is tied to one model.
+
+**Deliverable:** selectable embedding spaces with honest status.
+
+**Exit check:** a Gemini joint space builds for a confirmed folder and answers a text query; with
+the network disabled the same query is answered from the local space with a visible note;
+gold-set comparison of local against API spaces recorded.
+
+---
+
+### Phase 7 — Hardening and packaging
+
+**Goal:** something that can be installed on another Windows machine and trusted with real folders.
+
+Tasks:
+
+- [ ] Crash safety: kill during pass 1, pass 2 and an API job; restart resumes with no
+      half-written assets.
+- [ ] Folder watching with `notify`; moved, deleted and modified files; missing-root handling.
+- [ ] Model profiles: switch profile and re-embed only the affected space (download, verify
+      and delete are already in Settings from Phase 3).
+- [ ] GPU runtime handling: ship the runtime chosen in Phase 0 beside the exe, list the graphics
+      cards found, prefer the dedicated one, fall back to the CPU cleanly.
+- [ ] NSIS installer, per user, no administrator rights; models are downloaded from inside the
+      app, as in Dobhashi; app updater decision. Uninstall asks whether to keep the indexes and
+      models.
+- [ ] Installer signing, done the way Dobhashi's and Shruti's installers are: an unsigned
+      installer shows a Windows SmartScreen warning on other people's PCs.
+- [ ] Freeware terms (`LICENSE.txt`, modelled on Dobhashi's: free of charge, closed source,
+      downloaded only from korpustech.com), shown by the installer and under Settings → About.
+- [ ] `THIRD-PARTY-NOTICES.txt` and Settings → About → Components and licences: every model and
+      library with its licence, the Gemma terms of use if the language model is offered, and
+      the GeoNames attribution. A licence audit of the full dependency tree (`cargo-deny` or
+      similar) fails the build on AGPL, GPL or non-commercial terms.
+- [ ] Hardware fit for other people's PCs: at first run the app reads the graphics card and
+      memory and proposes a profile: the standard one (SigLIP 2 So400m) or a light one (SigLIP 2
+      B/16, smaller downloads) for PCs with a weak or no graphics card. Tested on at least one PC
+      with integrated graphics only, and the minimum requirements are written on the download page.
+- [ ] A full run on a real 50,000-photo folder: both passes, pause and resume, search during
+      indexing, memory and disk use recorded (thumbnails alone are expected to take 1 to 2 GB).
+- [ ] Security review of the Tauri capability set, the asset-protocol scope and the outbound image
+      policy; logging with keys and image data redacted.
+- [ ] Confirm the workspace still compiles for macOS (run-time testing is Phase 9).
+
+Local and API in this phase: API failure modes are exercised deliberately (revoked key, rate
+limit, no network mid-job), and each one pauses the job with a clear message.
+
+**Deliverable:** a signed-off installer build.
+
+**Exit check:** a fresh Windows machine installs, downloads models, indexes and searches with no
+developer tools present, with every engine local; a PC without a dedicated graphics card does the
+same on the light profile; pulling the network cable during an API job
+loses nothing.
+
+---
+
+### Phase 8 — Scale and tuning
+
+**Goal:** settle the open design questions with numbers, and look past the 50,000-photo size.
+
+Tasks:
+
+- [ ] Benchmark flat search at 350 k and 1 M items on this CPU (f16 is already in from Phase 2);
+      int8 or binary quantisation with rescoring, with recall measured on image embeddings.
+- [ ] Decide from the gold set whether object vectors stay in text search; revisit the object cap.
+- [ ] Compare DINOv2-base with DINOv3 ViT-B (after its licence is read and accepted) and SigLIP 2
+      B/16 with So400m; adopt only on a measured gain.
+- [ ] Calibrate per-space similarity cut-offs; tune list weights per query type.
+- [ ] Graph index (`usearch` or `hannoy`) behind `VectorIndex`, only if the benchmarks require it.
+
+**Deliverable:** `docs/TUNING_RESULTS.md` and the resulting default profile.
+
+**Exit check:** every default in the profile is backed by a recorded measurement.
+
+---
+
+### Phase 9 — macOS port
+
+**Goal:** the same app on macOS, without changing anything above the platform module.
+
+Tasks:
+
+- [ ] Execution providers: CoreML → CPU probe; measure every default model on Apple Silicon;
+      check that each model's operators run on the GPU or Neural Engine and that outputs match
+      the Windows reference.
+- [ ] Credential storage through the macOS Keychain; app data and index paths; folder access
+      permissions and security-scoped bookmarks for user-selected folders.
+- [ ] Bundle as a signed and notarised `.dmg`; model download on first run as on Windows.
+- [ ] Re-run the gold set and the crash-safety checks on macOS.
+- [ ] Decide whether an index built on Windows can be opened on macOS (vectors are portable;
+      a different execution provider can change them slightly).
+
+Local and API in this phase: the API clients are plain HTTP and need no changes. The local
+engines are the work: each model is re-checked on CoreML or the CPU.
+
+**Deliverable:** a notarised macOS build.
+
+**Exit check:** a fresh Mac installs, indexes a folder and passes the gold set within a small
+margin of the Windows numbers.
+
+---
+
+## 4. After the planned phases
+
+In rough order of value:
+
+1. "Similar photos" and burst grouping from the existing embeddings and pHash (events are
+   already in Phase 5).
+2. People search: face detection, embeddings and clustering, as its own pipeline.
+3. Ask-style search: an LLM plans the query, retrieval runs locally, a vision model reads the top
+   results and answers. Built on the engine layer; slow, so it sits beside normal search.
+4. RAW decoding, after its licence questions are decided.
+
+---
+
+## 5. Risks carried by the plan
+
+| Risk | Phase it surfaces | What happens if it goes wrong |
+|---|---|---|
+| Pass 2 with Florence-2 is slow: 7 to 9 hours of short captions for 50,000 photos as measured, about double for detailed ones (the generation loop itself works, Phase 0) | 0, 4 | Short captions first, text reading only where the image type calls for it, detailed captions optional; FP32 or 8-bit decoder, never FP16 on the CPU; resumable and behind search; an API describer for users who want it sooner |
+| Upstream model files can be malformed (seen: the Florence-2 FP16 merged decoder) | 0, 2, 4 | Every file is pinned by commit and SHA-256 and tested before it enters the manifest; KorpusTech hosts its own copy of any file that needed a repair |
+| Neither GPU provider runs a model well | 0 | That model runs on CPU or is swapped for its listed alternative |
+| DETR-family detector misbehaves under ONNX Runtime | 0 | D-FINE-S. The YOLO models are AGPL and cannot ship in closed-source freeware, so there is no third fallback; without a detector the app still searches whole photos |
+| Hand-written preprocessing differs subtly from the reference | 0, 2 | Caught by parity tests; a failing model does not ship |
+| The in-app language model is too slow, too large, or cannot take images from Rust | 0 | It is not offered, or offered for query understanding only; reranking and Bengali text reading are then API-only |
+| A 50,000-photo folder takes too long to index or too much memory | 0, 2 | Pass 1a gives text search first; f16 vectors and the object cap from Phase 2; a smaller DINOv2 input for crops; indexing is resumable and the folder is searchable meanwhile; pass 2 can be skipped or sent to an API |
+| First-run model download is roughly 4 to 8 GB (an estimate from model sizes), and a 50,000-photo index takes roughly 5 to 6 GB of disk | 2, 7 | Sizes shown before download; models fetched in the order needed; index size shown per folder |
+| Phase 5 is the largest phase after the additions | 5 | Split into 5a and 5b; 5b can be postponed |
+| HEIC decoding depends on codecs that not every Windows PC has (the HEVC extension is a separate, sometimes paid, Store download) | 0, 1 | Checked in Phase 0; the app detects the missing codec and says what to install; shipping `libheif` is the alternative, with its LGPL and patent questions |
+| Users' PCs are weaker than the development laptop (measured: with no usable GPU, pass 1a on 50,000 photos takes about 3 hours on the light profile and pass 1b about two and a half days) | 2, 7 | DirectML works on any graphics card; CPU fallback; a light profile in which pass 1b is optional or capped at fewer objects per photo; minimum requirements published |
+| RAW files and videos in a folder are not decoded | 1 | Skipped files are counted and shown |
+| Sub-query splitting or the event list makes ranking worse, not better (neither is tested for photo search) | 5 | Each is measured on the gold set and can be switched off; neither changes the index |
+| Image-type labels are wrong often enough to hide wanted photos | 5 | Untested; checked on a labelled sample first; low-margin images stay unlabelled; the filter is never applied unless the user or the query asks for it |
+| Vision LLMs return malformed JSON or invented text | 4, 5 | Schema validation, one repair attempt, then the item is marked failed and listed for retry |
+| API prices, model names and retention terms change | 3 onward | Model lists and prices are data, not code; estimates are labelled as estimates |
+| `ort` is still a release candidate | all | Exact version pin; thin own model code keeps upgrades small |
+| Bengali retrieval or Bengali OCR is weaker than English (seen with SigLIP 2 B/16 in Phase 0; So400m not tested yet) | 0, 2, 4, 5 | So400m and BGE-M3 are already the defaults; an English version of the query is searched too when a language model is in use (5b); Bengali OCR route decided in Phase 0 |
+| A model runs on the GPU without error but gives wrong output (seen: RF-DETR Small FP16 on DirectML) | 0, 2, 7 | Precision chosen per model; self-test against stored reference outputs on each PC, falling back to FP32 and then the CPU |
+| SigLIP 2 So400m is too slow or too large on 4 GB | 0 | Fall back to B/16; its Bengali cost is real (Phase 0), so the English-version step matters more there |
+| Windows-only assumptions block the macOS port | 1 onward | Platform module and a macOS compile check from Phase 1 |
+
+## 6. Decisions made, and what is still open
+
+Decided:
+
+- The largest folder is about **50,000 photos**. f16 vectors, the object cap and a test at that
+  size are in Phase 2; a full real run is in Phase 7.
+- **No Ollama, no LM Studio, no local server.** Local models run inside the app, as in Dobhashi.
+- API providers are **Anthropic, Gemini and OpenAI** only.
+- **Settings decide** the engine for each role, and **every default is local**.
+- The app is **KorpusTech freeware** for public download, like Shruti and Dobhashi.
+- **HEIC is supported** from the first version.
+- **Testing order:** local models first, by the developer side; API checks by the user with
+  their own keys.
+
+Still open, and answered by Phase 0 rather than by a choice now:
+
+1. Whether the optional in-app language model (about 3 GB) is worth offering, and for which roles.
+2. How Bengali text inside photos is read on this PC, if at all.
+3. DirectML or CUDA; SigLIP 2 So400m or B/16; the DINOv2 input size for crops; f16 or f32.
+
+Needed from the user:
+
+1. **A test folder** of about 1,000 real photos for Phase 0 and the gold set, and later a real
+   folder near 50,000 photos for the full run in Phase 7.
+2. **Bengali and English test queries with judgements.** About 30 to 100 queries, and for each
+   one which photos are right answers. Only the user can write the Bengali ones as they would
+   really type them, and judge the results.
+3. **A few HEIC files in the test folder,** straight from an iPhone, including a portrait one
+   and a Live Photo or burst if available.
+4. **Running the API checks.** The user runs `spike-api` (Phase 0 part B) and the Phase 3 Test
+   buttons with their own Anthropic, Gemini and OpenAI keys and reports what came back. Local
+   testing comes first and does not wait for this.
+5. **How Dobhashi's and Shruti's installers are signed,** so this one is done the same way.
