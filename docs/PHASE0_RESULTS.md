@@ -896,6 +896,55 @@ leaves 0.5 GB of a 4 GB card free at the peak, where the cut at 28 leaves 0.3 GB
 with less free memory than this one (9 MB was in use by other programs during the tests) an
 earlier cut or the one-file swap is the fallback.
 
+**The image encoder in half the card memory (2026-12-09).** The encoder's weights are 0.44 GB
+but it peaked at 1.9 GB. The cause is its attention: 4096 patches and 16 heads make a table
+of 16 x 4096 x 4096 scores, 0.54 GB in float16, and a second one of that size after the
+softmax. (That the operator holds both at once is inferred from the sizes, not seen directly.) Turning graph fusion
+off changes nothing (1894 MB).
+
+`spikes/py/rewrite_mha.py` replaces the 27 `MultiHeadAttention` nodes by plain operators
+(reshape to heads, matrix multiply, softmax, matrix multiply) and splits the queries into
+chunks along the sequence, so each chunk makes a smaller table and DirectML reuses the
+memory from chunk to chunk. The numbers are the same: on the CPU the rewritten file agrees
+with the original with cosine 0.999996, and on DirectML both agree with the CPU equally well
+(0.99960 against 0.99962).
+
+| Image encoder on DirectML, one photo | Peak card memory | Time |
+|---|---|---|
+| as downloaded | 1902 MB | 0.88 s |
+| plain operators, 1 chunk | 1460 MB | 0.92 s |
+| 4 chunks | 1190 MB | 0.90 s |
+| 8 chunks | 1060 MB | 0.91 s |
+| **16 chunks** | **1002 MB** | 0.95 s |
+| 32 chunks | 983 MB | 1.08 s |
+| 64 chunks | 979 MB | 1.31 s |
+
+16 chunks is kept (`vision_encoder_plain_q4f16.onnx`, a 0.35 MB graph over the downloaded
+weight file): **1.0 GB instead of 1.9 GB at the same speed.** More chunks gain nothing and
+cost time.
+
+What it changes for Gemma as a whole, with the two-part decoder and the same prompts:
+
+| Photo turn with the decoder already loaded | Peak card memory | Turn |
+|---|---|---|
+| image encoder as downloaded, decoder cut after 24 | 3528 MB | 4.5 to 6.5 s |
+| smaller image encoder, cut after 24 | 2895 MB | 5.2 to 5.4 s |
+| smaller image encoder, cut after 28 | 2895 MB | 5.0 to 5.1 s |
+| smaller image encoder, cut after 31 | 3028 MB | 4.7 to 4.8 s |
+
+The peak falls from 3.5 to 2.9 GB, so 1.2 GB of a 4 GB card stays free instead of 0.5 GB. The
+peak is now set by the decoder reading a photo prompt, not by the image encoder's turn, which
+is why the cut no longer matters for memory. It does not make the turn shorter: about 3.3 s
+of it is loading and running the image encoder whatever the cut (the machine also ran about
+a fifth slower in this session than in the earlier one, on every measurement). All six photo
+prompts gave right answers of the same kind as before, with a peak of 2884 MB.
+
+Tried and not kept: leaving the whole decoder on the card beside the smaller image encoder,
+with no swap at all (`llm.rs --keep`). The first photo turn takes 3.6 s, but the decoder keeps
+the extra 0.45 GB it used to read that photo prompt, so at the second photo the two together
+pass 4 GB (peak 3890 MB) and the turn takes 8.2 s. The swap of the decoder's last part gives
+that memory back each time, so it stays the rule.
+
 On CUDA it is correct and six times faster than the CPU: a Bengali query
 is translated in 0.8 s instead of 3 to 5 s, and a caption decodes in 4 s instead of 18 s. With
 the decoder in the card's memory, though, the image encoder took 20 s in the same process:

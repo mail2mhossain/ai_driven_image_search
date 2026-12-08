@@ -339,3 +339,16 @@ sha256 = "a52d36721e02f8ce87cec003775535cc6a549c5fb4cbe51e8e6d019588c38e8b"
 precision = "q4f16"
 runs_on = "gpu"
 note = "graph only; uses the weight files of decoder_model_merged_q4f16.onnx beside it. layers 24 to 33 and the output head; takes hidden_states. The only part closed and loaded again for a photo (1.07 GB of weights). The two parts together replace decoder_static_q4f16.onnx: same text, same speed, 0.17 GB more card memory; the photo swap takes 4.5 to 6.5 s instead of 9 to 11. Derived file: KorpusTech hosts it. Gemma terms of use"
+
+[[file]]
+role = "optional language model, image encoder graph (GPU path, less card memory)"
+profile = "candidate"
+repo = "derived"
+revision = "made from onnx-community/gemma-3-4b-it-ONNX onnx/vision_encoder_q4f16.onnx (sha256 f3f9d67c3f10d290b00471ffbd5201099ebb6052dba21e1a20f0bf8b117fa239) by spikes/py/rewrite_mha.py with 16 chunks"
+path = "vision_encoder_plain_q4f16.onnx"
+local = "gemma-3-4b-it/onnx/vision_encoder_plain_q4f16.onnx"
+size = 349139
+sha256 = "3d5c7e3e7b120cbeb0c99ea674e4b7102f398331a2da6291cf9fb546e7680b3e"
+precision = "q4f16"
+runs_on = "gpu"
+note = "graph only; uses vision_encoder_q4f16.onnx_data beside it. MultiHeadAttention spelt out in plain operators, queries worked through in 16 chunks. Same output as the downloaded graph (cosine 0.999996 on the CPU), 0.95 s a photo on DirectML, peak 1.0 GB of card memory instead of 1.9. Derived file: KorpusTech hosts it. Gemma terms of use"

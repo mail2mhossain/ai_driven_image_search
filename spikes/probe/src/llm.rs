@@ -183,7 +183,7 @@ fn warm(decs: &mut [Session], embed: &mut Session, names: &[String], pasts: &[Pa
 fn main() -> Result<()> {
     let a: Vec<String> = std::env::args().skip(1).collect();
     if a.len() < 3 {
-        bail!("usage: llm <dll> <gemma_dir> <prompts.txt> [--max N] [--threads N] [--ep cpu|dml|cuda] [--dec <decoder file in onnx/, or its parts in order with commas>] [--cache-len N] [--bind] [--vision <file>] [--vision-ep cpu|dml|cuda] [--swap]");
+        bail!("usage: llm <dll> <gemma_dir> <prompts.txt> [--max N] [--threads N] [--ep cpu|dml|cuda] [--dec <decoder file in onnx/, or its parts in order with commas>] [--cache-len N] [--bind] [--vision <file>] [--vision-ep cpu|dml|cuda] [--swap] [--keep]");
     }
     let (mut max_new, mut threads) = (200usize, 8usize);
     let (mut vision_path, mut vision_ep) = (String::new(), "cpu".to_string());
@@ -196,6 +196,9 @@ fn main() -> Result<()> {
     // The decoder is loaded first, as in a running app; for a photo it is closed, the image
     // encoder takes its turn on the card, and the decoder is loaded again.
     let mut swap = false;
+    // Like --swap, but the decoder stays on the card while the image encoder has its turn. For
+    // an image encoder small enough to fit beside it (rewrite_mha.py).
+    let mut keep = false;
     let mut i = 3;
     while i < a.len() {
         match a[i].as_str() {
@@ -212,6 +215,11 @@ fn main() -> Result<()> {
             }
             "--swap" => {
                 swap = true;
+                i -= 1;
+            }
+            "--keep" => {
+                swap = true;
+                keep = true;
                 i -= 1;
             }
             x => bail!("unknown option {x}"),
@@ -324,7 +332,9 @@ fn main() -> Result<()> {
             if swap && !feats.contains_key(p) {
                 let t = Instant::now();
                 // Only the last part of the decoder leaves the card; with one part, all of it.
-                drop(decs.pop());
+                if !keep {
+                    drop(decs.pop());
+                }
                 let t_close = t.elapsed().as_secs_f64();
                 let mut vis = open_vision()?;
                 let t_vload = t.elapsed().as_secs_f64();
@@ -332,12 +342,16 @@ fn main() -> Result<()> {
                 let t_vrun = t.elapsed().as_secs_f64();
                 drop(vis);
                 let t_vclose = t.elapsed().as_secs_f64();
-                decs.push(open(format!("{dir}/onnx/{}", dec_files[dec_files.len() - 1]), true)?);
+                if !keep {
+                    decs.push(open(format!("{dir}/onnx/{}", dec_files[dec_files.len() - 1]), true)?);
+                }
                 let t_dload = t.elapsed().as_secs_f64();
-                warm(&mut decs, &mut embed, &names, &pasts, cache_len, bind, &cpu_mem, &gpu_mem)?;
+                if !keep {
+                    warm(&mut decs, &mut embed, &names, &pasts, cache_len, bind, &cpu_mem, &gpu_mem)?;
+                }
                 let t_all = t.elapsed().as_secs_f64();
                 println!(
-                    "swap {:.1} s: close decoder part {:.1}, load image encoder {:.1}, run it {:.1}, close it {:.1}, load decoder part {:.1}, warm-up {:.1}",
+                    "photo turn {:.1} s: close decoder part {:.1}, load image encoder {:.1}, run it {:.1}, close it {:.1}, load decoder part {:.1}, warm-up {:.1}",
                     t_all, t_close, t_vload - t_close, t_vrun - t_vload, t_vclose - t_vrun, t_dload - t_vclose, t_all - t_dload
                 );
                 feats.insert(p.to_string(), (f, t_all * 1e3));
