@@ -219,7 +219,7 @@ size = 441299520
 sha256 = "bfe4452ce2ed9772c3143868a8070b9930cf5a905654f3e3e3a7b8ce45bd2538"
 precision = "q4f16"
 runs_on = "gpu"
-note = "1.1 s per photo on DirectML, 27 to 31 s on the CPU; Gemma terms of use, not Apache or MIT. GPU-rule exception: Gemma's decoder gives no output on DirectML and the app ships DirectML only (decided 2026-12-08), so the decoder runs on the CPU"
+note = "1.1 s per photo on DirectML, 27 to 31 s on the CPU; Gemma terms of use, not Apache or MIT."
 
 # GPU-path files (DirectML runs the cached branch of merged decoder files wrongly).
 
@@ -287,3 +287,16 @@ sha256 = "a9bfc630990539266efe08c328d4ecb62b9883af56391852c7ad81366ae2c600"
 precision = "fp32"
 runs_on = "gpu"
 note = "correct on DirectML, 190 ms per query; the CPU with the 8-bit file takes 36 ms, so Auto picks the CPU"
+
+[[file]]
+role = "optional language model, decoder graph (GPU path)"
+profile = "candidate"
+repo = "derived"
+revision = "made from onnx-community/gemma-3-4b-it-ONNX onnx/decoder_model_merged_q4.onnx (sha256 70269ef03c0cdb9c1f247c4ac76e75036ee7df09757b9ac165308fd80738df71) by spikes/py/rewrite_gqa.py --static"
+path = "decoder_static_q4.onnx"
+local = "gemma-3-4b-it/onnx/decoder_static_q4.onnx"
+size = 548140
+sha256 = "f98289a65c5c548d683682069c9c82b722f4048294deb19b43c97001fef2d376"
+precision = "q4"
+runs_on = "gpu"
+note = "graph only; uses the weight files of decoder_model_merged_q4.onnx beside it. GroupQueryAttention spelt out in plain operators, fixed-size cache. Correct on DirectML (the downloaded q4 and q4f16 decoders are not), 137 to 230 ms per token; needs a warm-up single-token run and the cache kept on the card. Derived file: KorpusTech hosts it. Gemma terms of use"

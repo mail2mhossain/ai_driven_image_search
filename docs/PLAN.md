@@ -220,7 +220,10 @@ Tasks, part B:
 - [x] Every local model on the GPU and on the CPU. *Result: all have both paths. DirectML ran
       the cached branch of the merged decoders wrongly; giving it the two branches as separate
       files fixes Florence-2 and the translation model (`spikes/py/split_merged.py`). 8-bit
-      files are CPU-only files. Gemma's decoder has a GPU path on CUDA only.*
+      files are CPU-only files. Gemma's decoder is wrong on DirectML as downloaded (its `GroupQueryAttention` operator);
+      with the attention rewritten as plain operators (`spikes/py/rewrite_gqa.py --static`), a
+      warm-up step and the cache kept on the card it is correct there, 137 to 230 ms per
+      token against the CPU's 195 to 250. No model is left without a GPU path.*
 - [x] `spike-llm`: the optional in-app language model. Run Gemma 3 4B (ONNX, 4-bit) through
       `ort` as Dobhashi does; ask it to turn English and Bengali queries into filters and a visual
       query as JSON; then try its image input on one thumbnail (caption, Bengali text reading,
@@ -258,8 +261,8 @@ each API when the user runs it with their keys, and the in-app language model ha
 
 **Decision points:** DirectML or CUDA as the default provider (measured: DirectML, because
 CUDA is 2.4 GB of DLLs, NVIDIA-only and no faster for pass 1; **decided 2026-12-08: DirectML
-only, no CUDA pack**, so the optional Gemma model's decoder runs on the CPU and is the one
-recorded exception to the GPU rule, its image encoder on DirectML);
+only, no CUDA pack**, the optional Gemma model's decoder
+runs on DirectML through a rewritten graph, so the GPU rule has no exception);
 RF-DETR or D-FINE; SigLIP 2 So400m or B/16 as the default; the DINOv2 input size for object
 crops; whether pass 1a can embed from thumbnails; f16 or f32 vectors; FP16 or FP32 for each
 model; whether the in-app

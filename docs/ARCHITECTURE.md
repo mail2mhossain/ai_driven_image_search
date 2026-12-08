@@ -348,9 +348,14 @@ stays on the CPU and a search never has to swap models on the GPU while indexing
   the merged or 8-bit files. A working GPU path is not always the faster one: the
   step-by-step decoders are as fast on the CPU, so with Graphics use on Auto the app picks
   GPU or CPU per model from the start-up self-test and a short timing. The app ships DirectML only
-  (decided 2026-12-08): no CUDA build and no optional NVIDIA pack. The one consequence is the
-  optional Gemma model, whose decoder gives no output on DirectML: it runs on the CPU, with
-  its image encoder on DirectML, and is the single recorded exception to the GPU rule. Settings → Processor can turn the
+  (decided 2026-12-08): no CUDA build and no optional NVIDIA pack. The optional Gemma model's decoder
+  gives no output on DirectML as downloaded, because DirectML computes its
+  `GroupQueryAttention` operator wrongly. Its GPU path is a rewritten graph with that operator
+  spelt out in plain operators (`spikes/py/rewrite_gqa.py --static`), which needs three things
+  from the runtime: a cache of fixed size, one throw-away single-token run after loading
+  (DirectML keeps its fast path for the shapes of a session's first run), and the cache kept
+  on the card between steps. So the GPU rule has no exception. On a 4 GB card Gemma's decoder
+  and image encoder do not fit together, so Auto puts one of them on the CPU. Settings → Processor can turn the
   graphics card off.
 - **Platforms:** Windows first. The execution-provider probe, credential storage, file paths and
   installer live in one platform module. On macOS (later) the probe order becomes CoreML → CPU,

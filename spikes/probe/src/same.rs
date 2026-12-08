@@ -19,7 +19,18 @@ fn e<T, E: std::fmt::Display>(r: std::result::Result<T, E>) -> Result<T> {
 }
 
 fn open(env: &Environment, model: &str, provider: &str, shapes: &[(String, Vec<usize>)]) -> Result<Session> {
-    let mut b = e(e(Session::builder(env))?.with_optimization_level(GraphOptimizationLevel::Level3))?;
+    // SMRITI_OPT=0..3 sets the optimisation level of the GPU session; SMRITI_DML_NOFUSION=1
+    // makes DirectML run node by node instead of as one fused graph. Both are for diagnosis.
+    let level = match (provider != "cpu").then(|| std::env::var("SMRITI_OPT").ok()).flatten().as_deref() {
+        Some("0") => GraphOptimizationLevel::Disable,
+        Some("1") => GraphOptimizationLevel::Level1,
+        Some("2") => GraphOptimizationLevel::Level2,
+        _ => GraphOptimizationLevel::Level3,
+    };
+    let mut b = e(e(Session::builder(env))?.with_optimization_level(level))?;
+    if provider == "dml" && std::env::var("SMRITI_DML_NOFUSION").is_ok() {
+        b = e(b.with_config_entry("ep.dml.disable_graph_fusion", "1"))?;
+    }
     match provider {
         "dml" => {
             b = e(e(b.with_memory_pattern(false))?.with_parallel_execution(false))?;
@@ -86,7 +97,7 @@ fn main() -> Result<()> {
         match a[i].as_str() {
             "--in" => {
                 let (n, d) = a[i + 1].split_once('=').context("--in name=dims")?;
-                shapes.push((n.to_string(), d.split(',').map(|x| x.parse()).collect::<std::result::Result<_, _>>()?));
+                shapes.push((n.to_string(), d.split(',').filter(|x| !x.is_empty()).map(|x| x.parse()).collect::<std::result::Result<_, _>>()?));
             }
             "--iters" => iters = a[i + 1].parse()?,
             x => bail!("unknown option {x}"),
@@ -104,6 +115,10 @@ fn main() -> Result<()> {
     let nb: f64 = gpu.iter().map(|x| (*x as f64).powi(2)).sum::<f64>().sqrt();
     let max = cpu.iter().zip(&gpu).map(|(x, y)| (x - y).abs()).fold(0f32, f32::max);
     let scale = cpu.iter().map(|x| x.abs()).fold(0f32, f32::max);
+    let nan = gpu.iter().filter(|x| !x.is_finite()).count();
+    if nan > 0 {
+        println!("{} of {} GPU numbers are not finite", nan, gpu.len());
+    }
     println!("{}: cpu {cpu_ms:.1} ms, {} {gpu_ms:.1} ms; cosine {:.6}, largest difference {max:.4} (largest value {scale:.2}), {} numbers", a[1], a[2], dot / (na * nb), cpu.len());
     Ok(())
 }

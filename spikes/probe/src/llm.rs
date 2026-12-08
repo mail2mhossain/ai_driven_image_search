@@ -6,6 +6,7 @@
 
 use anyhow::{Context, Result, bail};
 use half::f16;
+use ort::memory::{AllocationDevice, AllocatorType, MemoryInfo, MemoryType};
 use ort::session::builder::GraphOptimizationLevel;
 use ort::session::{Session, SessionInputValue, SessionInputs};
 use ort::value::{DynValue, Tensor, TensorElementType};
@@ -23,7 +24,14 @@ struct Past {
     dims: Vec<usize>,
 }
 
-fn empty(p: &Past) -> Result<DynValue> {
+/// A cache of `len` slots filled with zeros (`len` 0: the empty cache of a growing one).
+fn empty(p: &Past, len: usize) -> Result<DynValue> {
+    let mut p = Past { name: p.name.clone(), f16: p.f16, dims: p.dims.clone() };
+    p.dims[2] = len;
+    let n: usize = p.dims.iter().product();
+    if n > 0 {
+        return Ok(if p.f16 { Tensor::<f16>::from_array((p.dims.clone(), vec![f16::ZERO; n]))?.into_dyn() } else { Tensor::<f32>::from_array((p.dims.clone(), vec![0f32; n]))?.into_dyn() });
+    }
     Ok(if p.f16 { Tensor::<f16>::from_array((p.dims.clone(), Vec::<f16>::new()))?.into_dyn() } else { Tensor::<f32>::from_array((p.dims.clone(), Vec::<f32>::new()))?.into_dyn() })
 }
 
@@ -94,11 +102,16 @@ fn splice(emb: &DynValue, ids: &[i64], soft_id: i64, feat: &[f32], hidden: usize
 fn main() -> Result<()> {
     let a: Vec<String> = std::env::args().skip(1).collect();
     if a.len() < 3 {
-        bail!("usage: llm <dll> <gemma_dir> <prompts.txt> [--max N] [--threads N]");
+        bail!("usage: llm <dll> <gemma_dir> <prompts.txt> [--max N] [--threads N] [--ep cpu|dml|cuda] [--dec <decoder file in onnx/>] [--cache-len N] [--bind] [--vision <file>] [--vision-ep cpu|dml|cuda]");
     }
     let (mut max_new, mut threads) = (200usize, 8usize);
     let (mut vision_path, mut vision_ep) = (String::new(), "cpu".to_string());
     let mut ep_name = "cpu".to_string();
+    let mut dec_file = "decoder_model_merged_q4.onnx".to_string();
+    // 0: the cache grows a token a step. N: a decoder made with rewrite_gqa.py --static, N slots.
+    let mut cache_len = 0usize;
+    // Keep the cache in the graphics card's memory between steps (DirectML or CUDA).
+    let mut bind = false;
     let mut i = 3;
     while i < a.len() {
         match a[i].as_str() {
@@ -107,15 +120,24 @@ fn main() -> Result<()> {
             "--max" => max_new = a[i + 1].parse()?,
             "--threads" => threads = a[i + 1].parse()?,
             "--ep" => ep_name = a[i + 1].clone(),
+            "--dec" => dec_file = a[i + 1].clone(),
+            "--cache-len" => cache_len = a[i + 1].parse()?,
+            "--bind" => {
+                bind = true;
+                i -= 1;
+            }
             x => bail!("unknown option {x}"),
         }
         i += 2;
     }
     let dir = &a[1];
     let env = e(ort::init_from(&a[0]))?.with_name("smriti-llm").build()?;
-    let open = |p: String| -> Result<Session> {
-        let mut b = e(e(e(e(Session::builder(&env))?.with_optimization_level(GraphOptimizationLevel::Level3))?.with_intra_threads(threads))?.with_config_entry("session.disable_quant_qdq", "1"))?;
-        match ep_name.as_str() {
+    let open = |p: String, gpu: bool| -> Result<Session> {
+        let mut b = e(e(Session::builder(&env))?.with_optimization_level(GraphOptimizationLevel::Level3))?;
+        if std::env::var("SMRITI_BARE").is_err() {
+            b = e(e(b.with_intra_threads(threads))?.with_config_entry("session.disable_quant_qdq", "1"))?;
+        }
+        match if gpu { ep_name.as_str() } else { "cpu" } {
             "dml" => {
                 b = e(e(b.with_memory_pattern(false))?.with_parallel_execution(false))?;
                 b = e(b.with_execution_providers([ort::ep::DirectML::default().build().error_on_failure()]))?;
@@ -127,8 +149,8 @@ fn main() -> Result<()> {
     };
     let t0 = Instant::now();
     let tok = e(Tokenizer::from_file(format!("{dir}/tokenizer.json")))?;
-    let mut embed = open(format!("{dir}/onnx/embed_tokens_q4.onnx"))?;
-    let mut dec = open(format!("{dir}/onnx/decoder_model_merged_q4.onnx"))?;
+    let mut embed = open(format!("{dir}/onnx/embed_tokens_q4.onnx"), std::env::var("SMRITI_EMBED_CPU").is_err())?;
+    let mut dec = open(format!("{dir}/onnx/{dec_file}"), true)?;
     println!("load {:.1} s", t0.elapsed().as_secs_f64());
     let mut vision: Option<Session> = None;
     if !vision_path.is_empty() {
@@ -159,8 +181,29 @@ fn main() -> Result<()> {
             Past { name: o.name().to_string(), f16: ty.tensor_type() == Some(TensorElementType::Float16), dims: sh.iter().enumerate().map(|(i, d)| match i { 0 => 1, 2 => 0, _ => *d as usize }).collect() }
         })
         .collect();
+    let cpu_mem = MemoryInfo::new(AllocationDevice::CPU, 0, AllocatorType::Arena, MemoryType::Default)?;
+    let gpu_mem = MemoryInfo::new(if ep_name == "cuda" { AllocationDevice::CUDA } else { AllocationDevice::DIRECTML }, 0, AllocatorType::Device, MemoryType::Default)?;
     let stops: Vec<i64> = ["<end_of_turn>", "<eos>"].iter().filter_map(|s| tok.token_to_id(s)).map(i64::from).collect();
 
+    // DirectML keeps its fast path for the shapes of a session's first run. With a fixed-size
+    // cache, one throw-away single-token run makes the decoding step that first shape.
+    if cache_len > 0 && std::env::var("SMRITI_NO_WARM").is_err() {
+        let tw = Instant::now();
+        let mut inp: Vec<(String, SessionInputValue)> = Vec::new();
+        let mut eo = embed.run(SessionInputs::from(vec![("input_ids", Tensor::from_array(([1usize, 1], vec![2i64]))?.into_dyn())]))?;
+        let key = eo.keys().next().context("embedding output")?.to_string();
+        inp.push(("inputs_embeds".into(), eo.remove(&key).context("embedding output")?.into()));
+        let mask: Vec<i64> = (0..cache_len).map(|j| (j < 1) as i64).collect();
+        inp.push(("attention_mask".into(), Tensor::from_array(([1usize, cache_len], mask))?.into_dyn().into()));
+        if names.iter().any(|n| n == "num_logits_to_keep") {
+            inp.push(("num_logits_to_keep".into(), Tensor::from_array((Vec::<usize>::new(), vec![1i64]))?.into_dyn().into()));
+        }
+        for p in &pasts {
+            inp.push((p.name.clone(), empty(p, cache_len)?.into()));
+        }
+        dec.run(SessionInputs::from(inp))?;
+        println!("warm-up step {:.1} s", tw.elapsed().as_secs_f64());
+    }
     for line in std::fs::read_to_string(&a[2])?.lines().filter(|l| !l.trim().is_empty()) {
         // "@image <path>|<request>" puts one photo in front of the request.
         let (img_path, ask) = match line.strip_prefix("@image ") {
@@ -183,19 +226,24 @@ fn main() -> Result<()> {
         let img_ms = t_img.elapsed().as_secs_f64() * 1e3;
         let prompt = format!("<bos><start_of_turn>user\n{img_part}{ask}<end_of_turn>\n<start_of_turn>model\n");
         let ids: Vec<i64> = e(tok.encode(prompt.as_str(), false))?.get_ids().iter().map(|&x| i64::from(x)).collect();
+        // SMRITI_ONE=1 (diagnosis only, wrong text): the prompt is cut to its first token, so
+        // every step has the same shapes from the start.
+        let ids: Vec<i64> = if std::env::var("SMRITI_ONE").is_ok() { ids[..1].to_vec() } else { ids };
         let ids0 = ids.clone();
         let n_in = ids.len();
         let mut past: HashMap<String, DynValue> = HashMap::new();
         for p in &pasts {
-            past.insert(p.name.clone(), empty(p)?);
+            past.insert(p.name.clone(), empty(p, cache_len)?);
         }
         let (mut out_ids, mut next, mut pos) = (Vec::<u32>::new(), ids, 0usize);
         let t = Instant::now();
         let mut first_ms = 0.0;
+        let (mut embed_ms, mut dec_ms) = (0.0f64, 0.0f64);
         for step in 0..max_new {
             let k = next.len();
-            let mut inp: Vec<(String, SessionInputValue)> = Vec::new();
+            let mut inp: Vec<(String, DynValue)> = Vec::new();
             {
+                let te = Instant::now();
                 let mut eo = embed.run(SessionInputs::from(vec![("input_ids", Tensor::from_array(([1usize, k], next.clone()))?.into_dyn())]))?;
                 let key = eo.keys().next().context("embedding output")?.to_string();
                 let mut emb = eo.remove(&key).context("embedding output")?;
@@ -205,9 +253,18 @@ fn main() -> Result<()> {
                     }
                 }
                 inp.push(("inputs_embeds".into(), emb.into()));
+                if step > 0 {
+                    embed_ms += te.elapsed().as_secs_f64() * 1e3;
+                }
             }
             if names.iter().any(|n| n == "attention_mask") {
-                inp.push(("attention_mask".into(), Tensor::from_array(([1usize, pos + k], vec![1i64; pos + k]))?.into_dyn().into()));
+                let len = if cache_len > 0 { cache_len } else { pos + k };
+                if pos + k > len {
+                    println!("     stopped: the cache of {len} slots is full");
+                    break;
+                }
+                let mask: Vec<i64> = (0..len).map(|j| (j < pos + k) as i64).collect();
+                inp.push(("attention_mask".into(), Tensor::from_array(([1usize, len], mask))?.into_dyn().into()));
             }
             if names.iter().any(|n| n == "num_logits_to_keep") {
                 inp.push(("num_logits_to_keep".into(), Tensor::from_array((Vec::<usize>::new(), vec![1i64]))?.into_dyn().into()));
@@ -218,17 +275,44 @@ fn main() -> Result<()> {
             for p in &pasts {
                 inp.push((p.name.clone(), past.remove(&p.name).context("cache")?.into()));
             }
-            let mut out = dec.run(SessionInputs::from(inp))?;
-            let tkn = argmax(&out["logits"])?;
-            for p in &pasts {
-                let pres = p.name.replace("past_key_values", "present");
-                past.insert(p.name.clone(), out.remove(&pres).with_context(|| format!("no {pres}"))?);
+            let td = Instant::now();
+            let tkn;
+            if bind {
+                // The cache stays on the graphics card: "present" is bound to device memory and
+                // bound again as the next step's "past", so only the logits come back.
+                let mut b = dec.create_binding()?;
+                for (n, v) in &inp {
+                    b.bind_input(n.as_str(), v)?;
+                }
+                b.bind_output_to_device("logits", &cpu_mem)?;
+                for p in &pasts {
+                    b.bind_output_to_device(p.name.replace("past_key_values", "present"), &gpu_mem)?;
+                }
+                let mut out = dec.run_binding(&b)?;
+                tkn = argmax(&out["logits"])?;
+                for p in &pasts {
+                    let pres = p.name.replace("past_key_values", "present");
+                    past.insert(p.name.clone(), out.remove(&pres).with_context(|| format!("no {pres}"))?);
+                }
+            } else {
+                let mut out = dec.run(SessionInputs::from(inp.into_iter().map(|(n, v)| (n, SessionInputValue::from(v))).collect::<Vec<_>>()))?;
+                tkn = argmax(&out["logits"])?;
+                for p in &pasts {
+                    let pres = p.name.replace("past_key_values", "present");
+                    past.insert(p.name.clone(), out.remove(&pres).with_context(|| format!("no {pres}"))?);
+                }
             }
-            drop(out);
+            if step > 0 {
+                dec_ms += td.elapsed().as_secs_f64() * 1e3;
+            }
             if step == 0 {
                 first_ms = t.elapsed().as_secs_f64() * 1e3;
             }
-            pos += k;
+            // SMRITI_FREEZE=1 (diagnosis only, wrong text): the position stops advancing after
+            // the second step, to see whether a changing position costs time on the GPU.
+            if step < 2 || std::env::var("SMRITI_FREEZE").is_err() {
+                pos += k;
+            }
             if stops.contains(&tkn) {
                 break;
             }
@@ -238,6 +322,8 @@ fn main() -> Result<()> {
         let total = t.elapsed().as_secs_f64();
         let text = e(tok.decode(&out_ids, true))?;
         println!("---\nASK  {}\nOUT  {}", ask.lines().last().unwrap_or(""), text.trim().replace('\n', " "));
+        let steps = out_ids.len().max(1) as f64;
+        println!("     per step after the first: embedding {:.0} ms, decoder {:.0} ms", embed_ms / steps, dec_ms / steps);
         if img_path.is_some() {
             println!("     image encoder {img_ms:.0} ms");
         }

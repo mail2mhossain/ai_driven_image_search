@@ -698,7 +698,8 @@ DirectML build) and CUDA (Microsoft's ONNX Runtime 1.24.4 GPU build with CUDA 12
 | Text detector (PP-OCRv5 mobile) | correct, 120 to 160 ms | correct, 21 ms | correct, 18 ms |
 | Bengali text recogniser (EasyOCR), per line | correct, 340 ms | correct, 53 ms, identical output | correct, 36 ms |
 | Gemma 3 4B image encoder | correct, 27 s | correct, 0.9 to 1.1 s | correct, 0.44 s alone |
-| Gemma 3 4B decoder (4-bit) | correct, 250 ms per token | **wrong** (empty output) | **correct, 41 ms per token** |
+| Gemma 3 4B decoder (4-bit), as downloaded | correct, 250 ms per token | **wrong** (empty output) | **correct, 41 ms per token** |
+| Gemma 3 4B decoder, attention rewritten as plain operators | correct, 195 ms per token | **correct**, 137 to 230 ms per token | not run |
 
 DirectML times for the first eight rows are the earlier fixed-shape measurements; the rest come
 from `spikes/py/gpu_sweep.py` and the spikes, with shapes left free, so they are upper bounds.
@@ -726,12 +727,60 @@ The fix is to give DirectML the two branches as two files:
   text reading on DirectML are identical to the CPU's. These two files are derived, so
   KorpusTech hosts them, as agreed for repaired files.
 
-**Gemma's decoder** fails differently on DirectML (no output at all; it has no merged switch)
-and no fix was found. On CUDA it is correct and six times faster than the CPU: a Bengali query
+**Gemma's decoder** fails differently on DirectML (no output at all; it has no merged switch).
+A second variant was tried and the fault was traced:
+
+- The repository has five decoder variants. Two fit a 4 GB card: the 4-bit one (`q4`, 2.8 GB)
+  and `q4f16` (2.4 GB). **Both are wrong on DirectML**: on identical input the logits have a
+  cosine of 0.74 with the CPU's on the first step, and `q4f16` returns only NaN on later
+  steps. The optimisation level makes no difference. The FP16, 8-bit and FP32 decoders (7.9,
+  4.8 and 15 GB) do not fit this card and were not tried.
+- Cutting the graph open (`spikes/py/cut_at.py`, `same_decoder.py`) shows where: the layer
+  normalisation and the 4-bit matrix multiply (`MatMulNBits`) match the CPU exactly; the
+  **`GroupQueryAttention` operator does not**. Already in the first layer its rotated keys
+  differ from the CPU's (cosine 0.92 with an empty cache, 0.17 with a cache of 8), and with a
+  cache even the stored values differ. All five variants are built on this operator, so no
+  downloadable variant can be right on DirectML with ONNX Runtime 1.24.4.
+- **The fix: the 34 attention nodes rewritten as plain operators.** `spikes/py/rewrite_gqa.py`
+  replaces each `GroupQueryAttention` node by reshapes, the rotation written out with the
+  model's own cos/sin tables, two matrix multiplies, a mask and a softmax. The weights are
+  untouched (the new graph file is 0.5 MB and points at the same weight files). On the CPU
+  the rewritten decoder agrees with the original on all 69 outputs (cosine 1.000000, logits
+  within 0.005). **On DirectML it now gives the same text as the CPU**: all 7 Bengali
+  translations, all 4 query-to-JSON answers, and a caption and a yes/no answer about a photo.
+
+Getting it to a usable speed on DirectML took three more things, all found by measurement:
+
+1. **A cache of fixed size** (`--static`). With the ordinary growing cache every step has new
+   shapes and took 550 to 700 ms. The static variant takes a cache of N slots, writes the new
+   keys and values into their slots, and hides the unused ones with the attention mask.
+2. **A warm-up step.** DirectML keeps its fast path for the shapes of a session's *first* run.
+   After a 35-token prompt, single-token steps took 650 ms each even with every shape fixed;
+   after one throw-away single-token run before the prompt they take 150 to 250 ms.
+3. **The cache left on the card** between steps (IO binding), so only the logits come back.
+
+| Decoder on DirectML, per token after the first | 128 slots | 256 slots | 512 slots |
+|---|---|---|---|
+| cache copied to main memory each step | 169 ms | 220 to 250 ms | 354 ms |
+| cache kept on the card | 137 ms | 190 to 230 ms | 260 ms |
+
+The CPU does 195 ms per token with the same static file (250 with the original). So for a
+short answer DirectML is level with the CPU or a little ahead, and it is clearly ahead on the
+prompt: 275 tokens (a photo and a question) are read in 2.7 s. A Bengali query is translated
+in 1.4 to 3.3 s on DirectML against 2.5 to 4.9 s on the CPU. The time still grows with the
+cache size, which a further rewrite of the attention did not remove; the cause is not found.
+
+Limits: the decoder and Gemma's image encoder do not fit a 4 GB card together on DirectML
+either (the run stalled with 3.9 GB in use), so with a photo the image encoder ran on the CPU
+(37 s). The `q4f16` decoder was not rewritten; it needs the same script with `--f16` and may
+be faster. The rewritten graph files are derived, so KorpusTech hosts them.
+
+On CUDA it is correct and six times faster than the CPU: a Bengali query
 is translated in 0.8 s instead of 3 to 5 s, and a caption decodes in 4 s instead of 18 s. With
 the decoder in the card's memory, though, the image encoder took 20 s in the same process:
-4 GB does not hold both. So Gemma's GPU path is CUDA, and its image use needs a card with more
-than 4 GB.
+4 GB does not hold both. CUDA remains the faster GPU path for Gemma (41 ms per token against
+137 to 230 on DirectML), but it is no longer the only one, and Gemma's image use needs a card
+with more than 4 GB on either.
 
 The 8-bit files are CPU files: the 8-bit translation decoder crashes DirectML and is slower
 than the CPU on CUDA. The GPU path of a model uses its FP16 or FP32 file.
@@ -762,6 +811,8 @@ meets the rule for every default model once the decoders are split. CUDA's one c
 the optional Gemma model.
 
 **Decision (2026-12-08): DirectML only.** The app ships no CUDA build and offers no optional
-NVIDIA pack. Gemma, if turned on, runs its decoder on the CPU (250 ms per token) and its image
-encoder on DirectML; its decoder is the one recorded exception to the GPU rule, because no
-correct DirectML variant was found. Every default model keeps both paths.
+NVIDIA pack. Gemma, if turned on, has both paths as well: its decoder runs on DirectML through the
+rewritten graph (`rewrite_gqa.py --static`, with the warm-up step and the cache kept on the
+card) and on the CPU with the downloaded file. **The GPU rule now has no exception.** On a
+4 GB card Gemma's decoder and image encoder cannot share the card, so one of the two runs on
+the CPU there.
