@@ -99,10 +99,34 @@ fn splice(emb: &DynValue, ids: &[i64], soft_id: i64, feat: &[f32], hidden: usize
     Ok(Tensor::from_array((sh.iter().map(|&x| x as usize).collect::<Vec<_>>(), v))?.into_dyn())
 }
 
+/// DirectML keeps its fast path for the shapes of a session's first run. With a fixed-size
+/// cache, one throw-away single-token run makes the decoding step that first shape.
+fn warm(dec: &mut Session, embed: &mut Session, names: &[String], pasts: &[Past], cache_len: usize) -> Result<()> {
+    if cache_len == 0 || std::env::var("SMRITI_NO_WARM").is_ok() {
+        return Ok(());
+    }
+    let tw = Instant::now();
+    let mut inp: Vec<(String, SessionInputValue)> = Vec::new();
+    let mut eo = embed.run(SessionInputs::from(vec![("input_ids", Tensor::from_array(([1usize, 1], vec![2i64]))?.into_dyn())]))?;
+    let key = eo.keys().next().context("embedding output")?.to_string();
+    inp.push(("inputs_embeds".into(), eo.remove(&key).context("embedding output")?.into()));
+    let mask: Vec<i64> = (0..cache_len).map(|j| (j < 1) as i64).collect();
+    inp.push(("attention_mask".into(), Tensor::from_array(([1usize, cache_len], mask))?.into_dyn().into()));
+    if names.iter().any(|n| n == "num_logits_to_keep") {
+        inp.push(("num_logits_to_keep".into(), Tensor::from_array((Vec::<usize>::new(), vec![1i64]))?.into_dyn().into()));
+    }
+    for p in pasts {
+        inp.push((p.name.clone(), empty(p, cache_len)?.into()));
+    }
+    dec.run(SessionInputs::from(inp))?;
+    println!("warm-up step {:.1} s", tw.elapsed().as_secs_f64());
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let a: Vec<String> = std::env::args().skip(1).collect();
     if a.len() < 3 {
-        bail!("usage: llm <dll> <gemma_dir> <prompts.txt> [--max N] [--threads N] [--ep cpu|dml|cuda] [--dec <decoder file in onnx/>] [--cache-len N] [--bind] [--vision <file>] [--vision-ep cpu|dml|cuda]");
+        bail!("usage: llm <dll> <gemma_dir> <prompts.txt> [--max N] [--threads N] [--ep cpu|dml|cuda] [--dec <decoder file in onnx/>] [--cache-len N] [--bind] [--vision <file>] [--vision-ep cpu|dml|cuda] [--swap]");
     }
     let (mut max_new, mut threads) = (200usize, 8usize);
     let (mut vision_path, mut vision_ep) = (String::new(), "cpu".to_string());
@@ -112,6 +136,9 @@ fn main() -> Result<()> {
     let mut cache_len = 0usize;
     // Keep the cache in the graphics card's memory between steps (DirectML or CUDA).
     let mut bind = false;
+    // The decoder is loaded first, as in a running app; for a photo it is closed, the image
+    // encoder takes its turn on the card, and the decoder is loaded again.
+    let mut swap = false;
     let mut i = 3;
     while i < a.len() {
         match a[i].as_str() {
@@ -124,6 +151,10 @@ fn main() -> Result<()> {
             "--cache-len" => cache_len = a[i + 1].parse()?,
             "--bind" => {
                 bind = true;
+                i -= 1;
+            }
+            "--swap" => {
+                swap = true;
                 i -= 1;
             }
             x => bail!("unknown option {x}"),
@@ -151,8 +182,7 @@ fn main() -> Result<()> {
     // the decoder is loaded: on DirectML it needs 1.9 GB of the card for itself and the decoder
     // 2.6 to 3.0 GB, so the two cannot be on a 4 GB card together.
     let mut feats: HashMap<String, (Vec<f32>, f64)> = HashMap::new();
-    if !vision_path.is_empty() {
-        let t = Instant::now();
+    let open_vision = || -> Result<Session> {
         let mut b = e(e(e(Session::builder(&env))?.with_optimization_level(GraphOptimizationLevel::Level3))?.with_intra_threads(threads))?;
         match vision_ep.as_str() {
             "dml" => {
@@ -162,7 +192,11 @@ fn main() -> Result<()> {
             "cuda" => b = e(b.with_execution_providers([ort::ep::CUDA::default().build().error_on_failure()]))?,
             _ => {}
         }
-        let mut vis = e(b.commit_from_file(&vision_path)).with_context(|| format!("load {vision_path}"))?;
+        e(b.commit_from_file(&vision_path)).with_context(|| format!("load {vision_path}"))
+    };
+    if !vision_path.is_empty() && !swap {
+        let t = Instant::now();
+        let mut vis = open_vision()?;
         println!("image encoder on {vision_ep}: load {:.1} s", t.elapsed().as_secs_f64());
         for line in std::fs::read_to_string(&a[2])?.lines() {
             if let Some((p, _)) = line.strip_prefix("@image ").and_then(|r| r.split_once('|')) {
@@ -199,25 +233,7 @@ fn main() -> Result<()> {
     let gpu_mem = MemoryInfo::new(if ep_name == "cuda" { AllocationDevice::CUDA } else { AllocationDevice::DIRECTML }, 0, AllocatorType::Device, MemoryType::Default)?;
     let stops: Vec<i64> = ["<end_of_turn>", "<eos>"].iter().filter_map(|s| tok.token_to_id(s)).map(i64::from).collect();
 
-    // DirectML keeps its fast path for the shapes of a session's first run. With a fixed-size
-    // cache, one throw-away single-token run makes the decoding step that first shape.
-    if cache_len > 0 && std::env::var("SMRITI_NO_WARM").is_err() {
-        let tw = Instant::now();
-        let mut inp: Vec<(String, SessionInputValue)> = Vec::new();
-        let mut eo = embed.run(SessionInputs::from(vec![("input_ids", Tensor::from_array(([1usize, 1], vec![2i64]))?.into_dyn())]))?;
-        let key = eo.keys().next().context("embedding output")?.to_string();
-        inp.push(("inputs_embeds".into(), eo.remove(&key).context("embedding output")?.into()));
-        let mask: Vec<i64> = (0..cache_len).map(|j| (j < 1) as i64).collect();
-        inp.push(("attention_mask".into(), Tensor::from_array(([1usize, cache_len], mask))?.into_dyn().into()));
-        if names.iter().any(|n| n == "num_logits_to_keep") {
-            inp.push(("num_logits_to_keep".into(), Tensor::from_array((Vec::<usize>::new(), vec![1i64]))?.into_dyn().into()));
-        }
-        for p in &pasts {
-            inp.push((p.name.clone(), empty(p, cache_len)?.into()));
-        }
-        dec.run(SessionInputs::from(inp))?;
-        println!("warm-up step {:.1} s", tw.elapsed().as_secs_f64());
-    }
+    warm(&mut dec, &mut embed, &names, &pasts, cache_len)?;
     for line in std::fs::read_to_string(&a[2])?.lines().filter(|l| !l.trim().is_empty()) {
         // "@image <path>|<request>" puts one photo in front of the request.
         let (img_path, ask) = match line.strip_prefix("@image ") {
@@ -232,6 +248,26 @@ fn main() -> Result<()> {
         let mut img_feat: Option<Vec<f32>> = None;
         let mut img_part = String::new();
         if let Some(p) = img_path {
+            if swap && !feats.contains_key(p) {
+                let t = Instant::now();
+                drop(dec);
+                let t_close = t.elapsed().as_secs_f64();
+                let mut vis = open_vision()?;
+                let t_vload = t.elapsed().as_secs_f64();
+                let f = image_features(&mut vis, p)?;
+                let t_vrun = t.elapsed().as_secs_f64();
+                drop(vis);
+                let t_vclose = t.elapsed().as_secs_f64();
+                dec = open(format!("{dir}/onnx/{dec_file}"), true)?;
+                let t_dload = t.elapsed().as_secs_f64();
+                warm(&mut dec, &mut embed, &names, &pasts, cache_len)?;
+                let t_all = t.elapsed().as_secs_f64();
+                println!(
+                    "swap {:.1} s: close decoder {:.1}, load image encoder {:.1}, run it {:.1}, close it {:.1}, load decoder {:.1}, warm-up {:.1}",
+                    t_all, t_close, t_vload - t_close, t_vrun - t_vload, t_vclose - t_vrun, t_dload - t_vclose, t_all - t_dload
+                );
+                feats.insert(p.to_string(), (f, t_all * 1e3));
+            }
             let (feat, ms) = feats.get(p).cloned().context("this line has an image; pass --vision <vision_encoder.onnx>")?;
             img_ms = ms;
             img_part = format!("\n\n<start_of_image>{}<end_of_image>\n\n", "<image_soft_token>".repeat(feat.len() / hidden));

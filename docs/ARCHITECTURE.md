@@ -360,7 +360,10 @@ stays on the CPU and a search never has to swap models on the GPU while indexing
   the `q4` file. So the GPU rule has no exception. On a 4 GB card Gemma's decoder
   (2.6 to 3.0 GB) and image encoder (1.9 GB) cannot be loaded together, so they take turns:
   the image encoder runs first and its session is closed before the decoder is loaded. Only
-  the image tokens (2.6 MB a photo) pass between them. The peak is then 3.0 GB. Settings → Processor can turn the
+  the image tokens (2.6 MB a photo) pass between them. The peak is then 3.0 GB. If the decoder
+  is already loaded when a photo comes, it is closed and loaded again around the image
+  encoder's turn: 9 to 11 s for the swap, measured in one run, against 28 to 37 s for the image
+  encoder on the CPU. Image tokens are kept, so a photo is encoded once. Settings → Processor can turn the
   graphics card off.
 - **Platforms:** Windows first. The execution-provider probe, credential storage, file paths and
   installer live in one platform module. On macOS (later) the probe order becomes CoreML → CPU,

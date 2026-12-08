@@ -1,0 +1,5 @@
+Translate this Bengali image-search query into English. Reply with only the English.\n\nছাদে বসে থাকা একজন নারী
+@image D:/MHossain/ai_driven_image_search/spikes/data/photos/img007_41.jpg|Describe this photo in one sentence.
+Translate this Bengali image-search query into English. Reply with only the English.\n\nরাতে অন্ধকার গলিতে দৌড়াচ্ছে একজন মানুষ
+@image D:/MHossain/ai_driven_image_search/spikes/data/photos/img014_70.jpg|Does this photo show a woman sitting on a rooftop? Answer yes or no.
+@image D:/MHossain/ai_driven_image_search/spikes/data/photos/img007_41.jpg|Does this photo show a woman sitting on a rooftop? Answer yes or no.

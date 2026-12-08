@@ -832,8 +832,33 @@ per token with 512 slots.
 What this means for the app: Gemma's two parts take turns on the card. For a batch (captions
 while indexing) the image encoder runs over the photos first and the decoder afterwards. For
 one photo while the decoder is already loaded, the decoder has to be closed and loaded again
-(about 7 s) around a 2 s image-encoder turn; that swap was not measured as one run. The card
-is also not free for the default models while Gemma holds 3 GB of it.
+around the image encoder's turn. The card is also not free for the default models while Gemma
+holds 3 GB of it.
+
+**The swap for one photo, as a single run (2026-12-08).** `llm.rs --swap` loads the decoder
+first, as a running app would have it, and answers a text prompt. When a prompt with a new
+photo comes, it closes the decoder, loads the image encoder, runs it, closes it, loads the
+decoder again and repeats the warm-up step. Five prompts in one process (text, photo, text,
+a second photo, the first photo again): every answer is right and the peak is **3.07 GB**.
+
+| Step of the swap | Time |
+|---|---|
+| close the decoder | 0.2 to 0.3 s |
+| load the image encoder | 1.0 to 1.1 s |
+| run it on one photo | 1.4 to 1.8 s |
+| close it | 0.1 to 0.2 s |
+| load the decoder again | 5.6 to 6.8 s |
+| warm-up step | 0.7 to 1.1 s |
+| **whole swap** | **9.2 to 10.8 s** |
+
+One swap took 20.9 s, the first swap of the first run: the image encoder's load was 11.5 s
+there instead of 1 s. The likely cause is that its file was not yet in the disk cache; this
+was not checked. A repeat of the whole run gave 9.3 and 9.2 s. After the
+swap the decoder is as fast as before it (175 to 187 ms per token, 1.4 to 1.8 s to read the
+prompt). A photo already seen needs no swap, since its image tokens are kept.
+
+So one photo costs about 10 s on the GPU path, against 28 to 37 s with the image encoder on
+the CPU and the decoder left on the card. Loading the decoder is two thirds of the swap.
 
 On CUDA it is correct and six times faster than the CPU: a Bengali query
 is translated in 0.8 s instead of 3 to 5 s, and a caption decodes in 4 s instead of 18 s. With
