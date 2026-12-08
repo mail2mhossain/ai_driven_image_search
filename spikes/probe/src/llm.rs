@@ -99,26 +99,83 @@ fn splice(emb: &DynValue, ids: &[i64], soft_id: i64, feat: &[f32], hidden: usize
     Ok(Tensor::from_array((sh.iter().map(|&x| x as usize).collect::<Vec<_>>(), v))?.into_dyn())
 }
 
+/// One decoding step through the decoder's parts in order. `pool` holds the step's inputs and
+/// the cache by input name; the cache in it is replaced by the new one. Returns the token.
+/// With `bind` the cache and the values passed between parts stay on the graphics card and
+/// only the logits come back.
+fn decode_step(decs: &mut [Session], pool: &mut HashMap<String, DynValue>, bind: bool, cpu_mem: &MemoryInfo, gpu_mem: &MemoryInfo) -> Result<i64> {
+    if !bind {
+        if decs.len() != 1 {
+            bail!("a decoder in parts needs --bind");
+        }
+        let dec = &mut decs[0];
+        let names: Vec<String> = dec.inputs().iter().map(|o| o.name().to_string()).collect();
+        let mut inp: Vec<(String, SessionInputValue)> = Vec::new();
+        for n in &names {
+            inp.push((n.clone(), pool.remove(n).with_context(|| format!("no input {n}"))?.into()));
+        }
+        let mut out = dec.run(SessionInputs::from(inp))?;
+        let tkn = argmax(&out["logits"])?;
+        let keys: Vec<String> = out.keys().filter(|k| k.starts_with("present")).map(|k| k.to_string()).collect();
+        for k in keys {
+            let v = out.remove(&k).context("cache output")?;
+            pool.insert(k.replace("present", "past_key_values"), v);
+        }
+        return Ok(tkn);
+    }
+    let mut tkn = None;
+    let mut cache: Vec<(String, DynValue)> = Vec::new();
+    for dec in decs.iter_mut() {
+        let ins: Vec<String> = dec.inputs().iter().map(|o| o.name().to_string()).collect();
+        let outs: Vec<String> = dec.outputs().iter().map(|o| o.name().to_string()).collect();
+        let mut passed: Vec<(String, DynValue)> = Vec::new();
+        {
+            let mut b = dec.create_binding()?;
+            for n in &ins {
+                b.bind_input(n.as_str(), pool.get(n).with_context(|| format!("no input {n}"))?)?;
+            }
+            for o in &outs {
+                b.bind_output_to_device(o.as_str(), if o == "logits" { cpu_mem } else { gpu_mem })?;
+            }
+            let mut out = dec.run_binding(&b)?;
+            for o in &outs {
+                let v = out.remove(o.as_str()).with_context(|| format!("no output {o}"))?;
+                if o == "logits" {
+                    tkn = Some(argmax(&v)?);
+                } else if o.starts_with("present") {
+                    cache.push((o.replace("present", "past_key_values"), v));
+                } else {
+                    passed.push((o.clone(), v));
+                }
+            }
+        }
+        pool.extend(passed);
+    }
+    pool.extend(cache);
+    tkn.context("no logits output")
+}
+
 /// DirectML keeps its fast path for the shapes of a session's first run. With a fixed-size
 /// cache, one throw-away single-token run makes the decoding step that first shape.
-fn warm(dec: &mut Session, embed: &mut Session, names: &[String], pasts: &[Past], cache_len: usize) -> Result<()> {
+#[allow(clippy::too_many_arguments)]
+fn warm(decs: &mut [Session], embed: &mut Session, names: &[String], pasts: &[Past], cache_len: usize, bind: bool, cpu_mem: &MemoryInfo, gpu_mem: &MemoryInfo) -> Result<()> {
     if cache_len == 0 || std::env::var("SMRITI_NO_WARM").is_ok() {
         return Ok(());
     }
     let tw = Instant::now();
-    let mut inp: Vec<(String, SessionInputValue)> = Vec::new();
+    let mut pool: HashMap<String, DynValue> = HashMap::new();
     let mut eo = embed.run(SessionInputs::from(vec![("input_ids", Tensor::from_array(([1usize, 1], vec![2i64]))?.into_dyn())]))?;
     let key = eo.keys().next().context("embedding output")?.to_string();
-    inp.push(("inputs_embeds".into(), eo.remove(&key).context("embedding output")?.into()));
+    pool.insert("inputs_embeds".into(), eo.remove(&key).context("embedding output")?);
     let mask: Vec<i64> = (0..cache_len).map(|j| (j < 1) as i64).collect();
-    inp.push(("attention_mask".into(), Tensor::from_array(([1usize, cache_len], mask))?.into_dyn().into()));
+    pool.insert("attention_mask".into(), Tensor::from_array(([1usize, cache_len], mask))?.into_dyn());
     if names.iter().any(|n| n == "num_logits_to_keep") {
-        inp.push(("num_logits_to_keep".into(), Tensor::from_array((Vec::<usize>::new(), vec![1i64]))?.into_dyn().into()));
+        pool.insert("num_logits_to_keep".into(), Tensor::from_array((Vec::<usize>::new(), vec![1i64]))?.into_dyn());
     }
     for p in pasts {
-        inp.push((p.name.clone(), empty(p, cache_len)?.into()));
+        pool.insert(p.name.clone(), empty(p, cache_len)?);
     }
-    dec.run(SessionInputs::from(inp))?;
+    decode_step(decs, &mut pool, bind, cpu_mem, gpu_mem)?;
     println!("warm-up step {:.1} s", tw.elapsed().as_secs_f64());
     Ok(())
 }
@@ -126,7 +183,7 @@ fn warm(dec: &mut Session, embed: &mut Session, names: &[String], pasts: &[Past]
 fn main() -> Result<()> {
     let a: Vec<String> = std::env::args().skip(1).collect();
     if a.len() < 3 {
-        bail!("usage: llm <dll> <gemma_dir> <prompts.txt> [--max N] [--threads N] [--ep cpu|dml|cuda] [--dec <decoder file in onnx/>] [--cache-len N] [--bind] [--vision <file>] [--vision-ep cpu|dml|cuda] [--swap]");
+        bail!("usage: llm <dll> <gemma_dir> <prompts.txt> [--max N] [--threads N] [--ep cpu|dml|cuda] [--dec <decoder file in onnx/, or its parts in order with commas>] [--cache-len N] [--bind] [--vision <file>] [--vision-ep cpu|dml|cuda] [--swap]");
     }
     let (mut max_new, mut threads) = (200usize, 8usize);
     let (mut vision_path, mut vision_ep) = (String::new(), "cpu".to_string());
@@ -164,7 +221,17 @@ fn main() -> Result<()> {
     let dir = &a[1];
     let env = e(ort::init_from(&a[0]))?.with_name("smriti-llm").build()?;
     let open = |p: String, gpu: bool| -> Result<Session> {
-        let mut b = e(e(Session::builder(&env))?.with_optimization_level(GraphOptimizationLevel::Level3))?;
+        // SMRITI_OPT=0..3: optimisation level, to see what it costs at load time.
+        let level = match std::env::var("SMRITI_OPT").ok().as_deref() {
+            Some("0") => GraphOptimizationLevel::Disable,
+            Some("1") => GraphOptimizationLevel::Level1,
+            Some("2") => GraphOptimizationLevel::Level2,
+            _ => GraphOptimizationLevel::Level3,
+        };
+        let mut b = e(e(Session::builder(&env))?.with_optimization_level(level))?;
+        if std::env::var("SMRITI_DML_NOFUSION").is_ok() {
+            b = e(b.with_config_entry("ep.dml.disable_graph_fusion", "1"))?;
+        }
         if std::env::var("SMRITI_BARE").is_err() {
             b = e(e(b.with_intra_threads(threads))?.with_config_entry("session.disable_quant_qdq", "1"))?;
         }
@@ -213,15 +280,21 @@ fn main() -> Result<()> {
     let t0 = Instant::now();
     let tok = e(Tokenizer::from_file(format!("{dir}/tokenizer.json")))?;
     let mut embed = open(format!("{dir}/onnx/embed_tokens_q4.onnx"), std::env::var("SMRITI_EMBED_CPU").is_err())?;
-    let mut dec = open(format!("{dir}/onnx/{dec_file}"), true)?;
-    println!("load {:.1} s", t0.elapsed().as_secs_f64());
+    let t_embed = t0.elapsed().as_secs_f64();
+    // The decoder may come in parts (split_decoder.py), run one after the other.
+    let dec_files: Vec<&str> = dec_file.split(',').collect();
+    let mut decs: Vec<Session> = Vec::new();
+    for f in &dec_files {
+        decs.push(open(format!("{dir}/onnx/{f}"), true)?);
+    }
+    println!("load {:.1} s (tokenizer and embeddings {:.1}, decoder {:.1})", t0.elapsed().as_secs_f64(), t_embed, t0.elapsed().as_secs_f64() - t_embed);
     let soft_id = i64::from(tok.token_to_id("<image_soft_token>").context("no <image_soft_token>")?);
     // Width of one embedding, read from the decoder's own input.
-    let hidden = dec.inputs().iter().find(|o| o.name() == "inputs_embeds").and_then(|o| o.dtype().tensor_shape().map(|s| *s.last().unwrap_or(&0) as usize)).filter(|&h| h > 0).unwrap_or(2560);
-    let names: Vec<String> = dec.inputs().iter().map(|o| o.name().to_string()).collect();
-    let pasts: Vec<Past> = dec
-        .inputs()
+    let hidden = decs[0].inputs().iter().find(|o| o.name() == "inputs_embeds").and_then(|o| o.dtype().tensor_shape().map(|s| *s.last().unwrap_or(&0) as usize)).filter(|&h| h > 0).unwrap_or(2560);
+    let names: Vec<String> = decs.iter().flat_map(|d| d.inputs().iter().map(|o| o.name().to_string())).collect();
+    let pasts: Vec<Past> = decs
         .iter()
+        .flat_map(|d| d.inputs().iter())
         .filter(|o| o.name().starts_with("past_key_values"))
         .map(|o| {
             let ty = o.dtype();
@@ -233,7 +306,7 @@ fn main() -> Result<()> {
     let gpu_mem = MemoryInfo::new(if ep_name == "cuda" { AllocationDevice::CUDA } else { AllocationDevice::DIRECTML }, 0, AllocatorType::Device, MemoryType::Default)?;
     let stops: Vec<i64> = ["<end_of_turn>", "<eos>"].iter().filter_map(|s| tok.token_to_id(s)).map(i64::from).collect();
 
-    warm(&mut dec, &mut embed, &names, &pasts, cache_len)?;
+    warm(&mut decs, &mut embed, &names, &pasts, cache_len, bind, &cpu_mem, &gpu_mem)?;
     for line in std::fs::read_to_string(&a[2])?.lines().filter(|l| !l.trim().is_empty()) {
         // "@image <path>|<request>" puts one photo in front of the request.
         let (img_path, ask) = match line.strip_prefix("@image ") {
@@ -250,7 +323,8 @@ fn main() -> Result<()> {
         if let Some(p) = img_path {
             if swap && !feats.contains_key(p) {
                 let t = Instant::now();
-                drop(dec);
+                // Only the last part of the decoder leaves the card; with one part, all of it.
+                drop(decs.pop());
                 let t_close = t.elapsed().as_secs_f64();
                 let mut vis = open_vision()?;
                 let t_vload = t.elapsed().as_secs_f64();
@@ -258,12 +332,12 @@ fn main() -> Result<()> {
                 let t_vrun = t.elapsed().as_secs_f64();
                 drop(vis);
                 let t_vclose = t.elapsed().as_secs_f64();
-                dec = open(format!("{dir}/onnx/{dec_file}"), true)?;
+                decs.push(open(format!("{dir}/onnx/{}", dec_files[dec_files.len() - 1]), true)?);
                 let t_dload = t.elapsed().as_secs_f64();
-                warm(&mut dec, &mut embed, &names, &pasts, cache_len)?;
+                warm(&mut decs, &mut embed, &names, &pasts, cache_len, bind, &cpu_mem, &gpu_mem)?;
                 let t_all = t.elapsed().as_secs_f64();
                 println!(
-                    "swap {:.1} s: close decoder {:.1}, load image encoder {:.1}, run it {:.1}, close it {:.1}, load decoder {:.1}, warm-up {:.1}",
+                    "swap {:.1} s: close decoder part {:.1}, load image encoder {:.1}, run it {:.1}, close it {:.1}, load decoder part {:.1}, warm-up {:.1}",
                     t_all, t_close, t_vload - t_close, t_vrun - t_vload, t_vclose - t_vrun, t_dload - t_vclose, t_all - t_dload
                 );
                 feats.insert(p.to_string(), (f, t_all * 1e3));
@@ -280,9 +354,9 @@ fn main() -> Result<()> {
         let ids: Vec<i64> = if std::env::var("SMRITI_ONE").is_ok() { ids[..1].to_vec() } else { ids };
         let ids0 = ids.clone();
         let n_in = ids.len();
-        let mut past: HashMap<String, DynValue> = HashMap::new();
+        let mut pool: HashMap<String, DynValue> = HashMap::new();
         for p in &pasts {
-            past.insert(p.name.clone(), empty(p, cache_len)?);
+            pool.insert(p.name.clone(), empty(p, cache_len)?);
         }
         let (mut out_ids, mut next, mut pos) = (Vec::<u32>::new(), ids, 0usize);
         let t = Instant::now();
@@ -321,36 +395,9 @@ fn main() -> Result<()> {
             if names.iter().any(|n| n == "position_ids") {
                 inp.push(("position_ids".into(), Tensor::from_array(([1usize, k], (pos as i64..(pos + k) as i64).collect::<Vec<i64>>()))?.into_dyn().into()));
             }
-            for p in &pasts {
-                inp.push((p.name.clone(), past.remove(&p.name).context("cache")?.into()));
-            }
+            pool.extend(inp);
             let td = Instant::now();
-            let tkn;
-            if bind {
-                // The cache stays on the graphics card: "present" is bound to device memory and
-                // bound again as the next step's "past", so only the logits come back.
-                let mut b = dec.create_binding()?;
-                for (n, v) in &inp {
-                    b.bind_input(n.as_str(), v)?;
-                }
-                b.bind_output_to_device("logits", &cpu_mem)?;
-                for p in &pasts {
-                    b.bind_output_to_device(p.name.replace("past_key_values", "present"), &gpu_mem)?;
-                }
-                let mut out = dec.run_binding(&b)?;
-                tkn = argmax(&out["logits"])?;
-                for p in &pasts {
-                    let pres = p.name.replace("past_key_values", "present");
-                    past.insert(p.name.clone(), out.remove(&pres).with_context(|| format!("no {pres}"))?);
-                }
-            } else {
-                let mut out = dec.run(SessionInputs::from(inp.into_iter().map(|(n, v)| (n, SessionInputValue::from(v))).collect::<Vec<_>>()))?;
-                tkn = argmax(&out["logits"])?;
-                for p in &pasts {
-                    let pres = p.name.replace("past_key_values", "present");
-                    past.insert(p.name.clone(), out.remove(&pres).with_context(|| format!("no {pres}"))?);
-                }
-            }
+            let tkn = decode_step(&mut decs, &mut pool, bind, &cpu_mem, &gpu_mem)?;
             if step > 0 {
                 dec_ms += td.elapsed().as_secs_f64() * 1e3;
             }

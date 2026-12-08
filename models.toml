@@ -313,3 +313,29 @@ sha256 = "b74e0600ce4a9f2d6f0b689eee4d99267b6385e56761d3073d336a3720d1bf68"
 precision = "q4f16"
 runs_on = "gpu"
 note = "graph only; uses the weight files of decoder_model_merged_q4f16.onnx beside it (2.4 GB) and the float32 embeddings of embed_tokens_q4.onnx. GroupQueryAttention spelt out in plain operators, fixed-size cache, residual stream kept in float32 (in float16 it overflows on DirectML and every logit is NaN). Correct on DirectML, 99 to 135 ms per token against 137 to 230 for the q4 graph; needs a warm-up single-token run and the cache kept on the card. On the CPU it is slower than q4 (273 ms). Derived file: KorpusTech hosts it. Gemma terms of use"
+
+[[file]]
+role = "optional language model, decoder graph in two parts (GPU path, fast photo swap)"
+profile = "candidate"
+repo = "derived"
+revision = "made from decoder_static_q4f16.onnx (sha256 b74e0600ce4a9f2d6f0b689eee4d99267b6385e56761d3073d336a3720d1bf68) by spikes/py/split_decoder.py with K = 24"
+path = "decoder_first_q4f16.onnx"
+local = "gemma-3-4b-it/onnx/decoder_first_q4f16.onnx"
+size = 380610
+sha256 = "a72efc1e344c6081edfc3fe8e04390065a019fd174c2b574799b586975a6f147"
+precision = "q4f16"
+runs_on = "gpu"
+note = "graph only; uses the weight files of decoder_model_merged_q4f16.onnx beside it. layers 0 to 23; gives out hidden_states. Stays on the card during a photo swap. The two parts together replace decoder_static_q4f16.onnx: same text, same speed, 0.17 GB more card memory; the photo swap takes 4.5 to 6.5 s instead of 9 to 11. Derived file: KorpusTech hosts it. Gemma terms of use"
+
+[[file]]
+role = "optional language model, decoder graph in two parts (GPU path, fast photo swap)"
+profile = "candidate"
+repo = "derived"
+revision = "made from decoder_static_q4f16.onnx (sha256 b74e0600ce4a9f2d6f0b689eee4d99267b6385e56761d3073d336a3720d1bf68) by spikes/py/split_decoder.py with K = 24"
+path = "decoder_last_q4f16.onnx"
+local = "gemma-3-4b-it/onnx/decoder_last_q4f16.onnx"
+size = 169337
+sha256 = "a52d36721e02f8ce87cec003775535cc6a549c5fb4cbe51e8e6d019588c38e8b"
+precision = "q4f16"
+runs_on = "gpu"
+note = "graph only; uses the weight files of decoder_model_merged_q4f16.onnx beside it. layers 24 to 33 and the output head; takes hidden_states. The only part closed and loaded again for a photo (1.07 GB of weights). The two parts together replace decoder_static_q4f16.onnx: same text, same speed, 0.17 GB more card memory; the photo swap takes 4.5 to 6.5 s instead of 9 to 11. Derived file: KorpusTech hosts it. Gemma terms of use"

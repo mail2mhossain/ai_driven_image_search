@@ -363,7 +363,10 @@ stays on the CPU and a search never has to swap models on the GPU while indexing
   the image tokens (2.6 MB a photo) pass between them. The peak is then 3.0 GB. If the decoder
   is already loaded when a photo comes, it is closed and loaded again around the image
   encoder's turn: 9 to 11 s for the swap, measured in one run, against 28 to 37 s for the image
-  encoder on the CPU. Image tokens are kept, so a photo is encoded once. Settings → Processor can turn the
+  encoder on the CPU. Image tokens are kept, so a photo is encoded once. The swap is halved
+  by loading the decoder as two graph files over the same weights (`spikes/py/split_decoder.py`,
+  cut after layer 24) and closing only the last one for a photo: 4.5 to 6.5 s, peak 3.5 GB.
+  The decoder's first load (about 5 s) is bound by its 2.4 GB of weights and was not shortened. Settings → Processor can turn the
   graphics card off.
 - **Platforms:** Windows first. The execution-provider probe, credential storage, file paths and
   installer live in one platform module. On macOS (later) the probe order becomes CoreML → CPU,

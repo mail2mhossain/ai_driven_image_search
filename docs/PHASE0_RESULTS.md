@@ -860,6 +860,42 @@ prompt). A photo already seen needs no swap, since its image tokens are kept.
 So one photo costs about 10 s on the GPU path, against 28 to 37 s with the image encoder on
 the CPU and the decoder left on the card. Loading the decoder is two thirds of the swap.
 
+**A faster swap: the decoder in two parts (2026-12-08).** First, where the decoder's load time
+goes. It is about 5 s (4.5 to 6.0) and does not depend on the optimisation level (0 to 3 all
+give 5.0 to 5.3 s) or on DirectML's graph fusion (5.2 s with it off). Sampling the card's
+memory during a load shows about 1.4 s before anything reaches the card, 2.8 s in which the
+2.4 GB of weights go up at about 0.85 GB a second, and about 1.3 s after. A plain read of the
+two weight files from the disk cache takes 1.1 s. So the load is bound by the amount of
+weights, and no session setting was found that shortens it. The first load of a session is
+therefore unchanged.
+
+What can be shortened is the swap, by reloading less. `spikes/py/split_decoder.py` cuts the
+decoder at a layer boundary into two graph files over the same weight files: the first has
+layers 0 to K-1 and gives out the residual stream as `hidden_states`, the last has the other
+layers and the output head. `llm.rs --dec first,last` runs them one after the other, the
+stream and the cache staying on the card between them, and `--swap` closes only the last part
+for a photo. In two parts the decoder gives the same text at the same speed (147 to 157 ms
+per token against 153 to 224 in one file in the same test) and takes 0.17 GB more of the card
+(2.79 against 2.62 GB).
+
+| Decoder | Weights reloaded | Swap for one photo | Peak card memory |
+|---|---|---|---|
+| one file | 2.4 GB | 9.2 to 10.8 s | 3.07 GB |
+| cut after layer 20 | 1.29 GB | 5.5 to 6.5 s | 3.30 GB |
+| cut after layer 24 | 1.07 GB | 4.5 to 6.5 s | 3.53 GB |
+| cut after layer 28 | 0.85 GB | 3.7 to 4.7 s | 3.75 GB |
+
+The same five prompts gave the same answers in every row. The later the cut, the less is
+reloaded and the more stays on the card while the image encoder has its turn, so speed is
+bought with headroom. Of a swap, about 3 s is the image encoder (load 1.0 to 1.5, run 1.4 to
+1.7) whatever the cut; the rest is the reload (0.9 to 1.2 s at 28, 1.4 to 2.5 s at 24) and a
+warm-up of 0.2 to 0.5 s. The timings moved by a second or so between runs.
+
+The cut after layer 24 is kept (`decoder_first_q4f16.onnx`, `decoder_last_q4f16.onnx`): it
+leaves 0.5 GB of a 4 GB card free at the peak, where the cut at 28 leaves 0.3 GB. On a card
+with less free memory than this one (9 MB was in use by other programs during the tests) an
+earlier cut or the one-file swap is the fallback.
+
 On CUDA it is correct and six times faster than the CPU: a Bengali query
 is translated in 0.8 s instead of 3 to 5 s, and a caption decodes in 4 s instead of 18 s. With
 the decoder in the card's memory, though, the image encoder took 20 s in the same process:

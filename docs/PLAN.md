@@ -228,7 +228,8 @@ Tasks, part B:
       there on DirectML), is correct too and faster: 99 to 135 ms per token. On a 4 GB
       card the decoder and Gemma's image encoder take turns (image encoder first, closed before
       the decoder loads): peak 3.0 GB, 1.1 s a photo for the image encoder. With the decoder
-      already loaded, swapping it out for one photo and back takes 9 to 11 s. No model is left
+      already loaded, swapping it out for one photo and back takes 9 to 11 s, or 4.5 to 6.5 s
+      with the decoder in two parts and only the last one swapped (`spikes/py/split_decoder.py`). No model is left
       without a GPU path.*
 - [x] `spike-llm`: the optional in-app language model. Run Gemma 3 4B (ONNX, 4-bit) through
       `ort` as Dobhashi does; ask it to turn English and Bengali queries into filters and a visual
