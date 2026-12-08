@@ -300,3 +300,16 @@ sha256 = "f98289a65c5c548d683682069c9c82b722f4048294deb19b43c97001fef2d376"
 precision = "q4"
 runs_on = "gpu"
 note = "graph only; uses the weight files of decoder_model_merged_q4.onnx beside it. GroupQueryAttention spelt out in plain operators, fixed-size cache. Correct on DirectML (the downloaded q4 and q4f16 decoders are not), 137 to 230 ms per token; needs a warm-up single-token run and the cache kept on the card. Derived file: KorpusTech hosts it. Gemma terms of use"
+
+[[file]]
+role = "optional language model, decoder graph (GPU path, faster)"
+profile = "candidate"
+repo = "derived"
+revision = "made from onnx-community/gemma-3-4b-it-ONNX onnx/decoder_model_merged_q4f16.onnx (sha256 5dd365f5f3521f09e13cb28e78275c1a20d997710617c4849e53d0740678b7e4) by spikes/py/rewrite_gqa.py --f16 --static, then spikes/py/residual_f32.py"
+path = "decoder_static_q4f16.onnx"
+local = "gemma-3-4b-it/onnx/decoder_static_q4f16.onnx"
+size = 556035
+sha256 = "b74e0600ce4a9f2d6f0b689eee4d99267b6385e56761d3073d336a3720d1bf68"
+precision = "q4f16"
+runs_on = "gpu"
+note = "graph only; uses the weight files of decoder_model_merged_q4f16.onnx beside it (2.4 GB) and the float32 embeddings of embed_tokens_q4.onnx. GroupQueryAttention spelt out in plain operators, fixed-size cache, residual stream kept in float32 (in float16 it overflows on DirectML and every logit is NaN). Correct on DirectML, 99 to 135 ms per token against 137 to 230 for the q4 graph; needs a warm-up single-token run and the cache kept on the card. On the CPU it is slower than q4 (273 ms). Derived file: KorpusTech hosts it. Gemma terms of use"

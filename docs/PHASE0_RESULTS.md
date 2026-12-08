@@ -699,7 +699,8 @@ DirectML build) and CUDA (Microsoft's ONNX Runtime 1.24.4 GPU build with CUDA 12
 | Bengali text recogniser (EasyOCR), per line | correct, 340 ms | correct, 53 ms, identical output | correct, 36 ms |
 | Gemma 3 4B image encoder | correct, 27 s | correct, 0.9 to 1.1 s | correct, 0.44 s alone |
 | Gemma 3 4B decoder (4-bit), as downloaded | correct, 250 ms per token | **wrong** (empty output) | **correct, 41 ms per token** |
-| Gemma 3 4B decoder, attention rewritten as plain operators | correct, 195 ms per token | **correct**, 137 to 230 ms per token | not run |
+| Gemma 3 4B decoder (`q4`), attention rewritten as plain operators | correct, 195 ms per token | **correct**, 137 to 230 ms per token | not run |
+| Gemma 3 4B decoder (`q4f16`), attention rewritten and the residual stream kept in float32 | correct, 273 ms per token | **correct, 99 to 135 ms per token** | not run |
 
 DirectML times for the first eight rows are the earlier fixed-shape measurements; the rest come
 from `spikes/py/gpu_sweep.py` and the spikes, with shapes left free, so they are upper bounds.
@@ -772,8 +773,37 @@ cache size, which a further rewrite of the attention did not remove; the cause i
 
 Limits: the decoder and Gemma's image encoder do not fit a 4 GB card together on DirectML
 either (the run stalled with 3.9 GB in use), so with a photo the image encoder ran on the CPU
-(37 s). The `q4f16` decoder was not rewritten; it needs the same script with `--f16` and may
-be faster. The rewritten graph files are derived, so KorpusTech hosts them.
+(37 s). The rewritten graph files are derived, so KorpusTech hosts them.
+
+**The `q4f16` decoder, rewritten the same way (2026-12-08).** `rewrite_gqa.py --f16 --static`
+alone is not enough: the result is right on the CPU and gives empty output on DirectML, every
+logit NaN. Cutting the graph layer by layer showed a second, separate fault. The running sum
+that passes from layer to layer (the residual stream) is float16 in this file, and its values
+climb towards 65504, the largest float16 number, in the later layers; between layers 28 and
+31 it overflows. The CPU does not show this because ONNX Runtime has no float16 kernels for
+these operators there and runs them in float32. DirectML really computes in float16.
+
+`spikes/py/residual_f32.py` fixes it without touching the weights: each layer already casts
+the stream to float32 for its layer norm and back, so the script makes the 68 additions take
+the float32 values from before those casts. The stream stays float32; the weights, the
+attention and the MLP stay float16. With that file (`decoder_static_q4f16.onnx`) DirectML
+gives the right text for all 7 Bengali translations and all 4 query-to-JSON prompts, the
+same answers as the `q4` file, and a correct caption and yes/no answer about a photo.
+
+| Decoder on DirectML, cache kept on the card, per token after the first | 128 slots | 256 slots | 512 slots |
+|---|---|---|---|
+| `q4`, rewritten | 137 ms | 190 to 230 ms | 260 ms |
+| `q4f16`, rewritten, residual stream float32 | 99 to 123 ms | 111 to 135 ms | 169 to 212 ms |
+
+So `q4f16` is the better GPU file: about 1.7 times faster than `q4` on DirectML and about
+twice as fast as the CPU's best (195 ms), with a first token after 0.9 to 1.3 s. A Bengali
+query is translated in 1.4 to 2.7 s. Its weights are also 0.4 GB smaller (2.4 GB). On the CPU
+the same file takes 273 ms per token, slower than `q4`, so the CPU keeps the `q4` file. It
+reads its token embeddings from `embed_tokens_q4.onnx` (float32 input), as `q4` does.
+
+It still does not fit a 4 GB card together with Gemma's image encoder: with both on DirectML
+the photo run finished its first answer but took 130 s to the first token, the sign of memory
+spilling over; with the image encoder on the CPU the first token came after 1.9 s.
 
 On CUDA it is correct and six times faster than the CPU: a Bengali query
 is translated in 0.8 s instead of 3 to 5 s, and a caption decodes in 4 s instead of 18 s. With

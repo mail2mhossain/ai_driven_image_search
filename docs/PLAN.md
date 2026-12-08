@@ -223,7 +223,10 @@ Tasks, part B:
       files are CPU-only files. Gemma's decoder is wrong on DirectML as downloaded (its `GroupQueryAttention` operator);
       with the attention rewritten as plain operators (`spikes/py/rewrite_gqa.py --static`), a
       warm-up step and the cache kept on the card it is correct there, 137 to 230 ms per
-      token against the CPU's 195 to 250. No model is left without a GPU path.*
+      token against the CPU's 195 to 250. The `q4f16` file, rewritten the same way and with
+      its residual stream kept in float32 (`spikes/py/residual_f32.py`; float16 overflows
+      there on DirectML), is correct too and faster: 99 to 135 ms per token. No model is left
+      without a GPU path.*
 - [x] `spike-llm`: the optional in-app language model. Run Gemma 3 4B (ONNX, 4-bit) through
       `ort` as Dobhashi does; ask it to turn English and Bengali queries into filters and a visual
       query as JSON; then try its image input on one thumbnail (caption, Bengali text reading,

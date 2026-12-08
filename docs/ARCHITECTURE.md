@@ -354,7 +354,10 @@ stays on the CPU and a search never has to swap models on the GPU while indexing
   spelt out in plain operators (`spikes/py/rewrite_gqa.py --static`), which needs three things
   from the runtime: a cache of fixed size, one throw-away single-token run after loading
   (DirectML keeps its fast path for the shapes of a session's first run), and the cache kept
-  on the card between steps. So the GPU rule has no exception. On a 4 GB card Gemma's decoder
+  on the card between steps. The GPU file is the `q4f16` variant (99 to 135 ms per token, about
+  twice the CPU's speed), whose residual stream must also be kept in float32
+  (`spikes/py/residual_f32.py`), because in float16 it overflows on DirectML; the CPU keeps
+  the `q4` file. So the GPU rule has no exception. On a 4 GB card Gemma's decoder
   and image encoder do not fit together, so Auto puts one of them on the CPU. Settings → Processor can turn the
   graphics card off.
 - **Platforms:** Windows first. The execution-provider probe, credential storage, file paths and
