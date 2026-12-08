@@ -773,7 +773,8 @@ cache size, which a further rewrite of the attention did not remove; the cause i
 
 Limits: the decoder and Gemma's image encoder do not fit a 4 GB card together on DirectML
 either (the run stalled with 3.9 GB in use), so with a photo the image encoder ran on the CPU
-(37 s). The rewritten graph files are derived, so KorpusTech hosts them.
+(37 s) in that first test; running the two one after the other removes this limit, see below.
+The rewritten graph files are derived, so KorpusTech hosts them.
 
 **The `q4f16` decoder, rewritten the same way (2026-12-08).** `rewrite_gqa.py --f16 --static`
 alone is not enough: the result is right on the CPU and gives empty output on DirectML, every
@@ -801,9 +802,38 @@ query is translated in 1.4 to 2.7 s. Its weights are also 0.4 GB smaller (2.4 GB
 the same file takes 273 ms per token, slower than `q4`, so the CPU keeps the `q4` file. It
 reads its token embeddings from `embed_tokens_q4.onnx` (float32 input), as `q4` does.
 
-It still does not fit a 4 GB card together with Gemma's image encoder: with both on DirectML
-the photo run finished its first answer but took 130 s to the first token, the sign of memory
-spilling over; with the image encoder on the CPU the first token came after 1.9 s.
+It does not fit a 4 GB card *at the same time* as Gemma's image encoder: with both loaded on
+DirectML the photo run finished its first answer but took 130 s to the first token, the sign
+of memory spilling over.
+
+**Fitting both in 4 GB: one after the other (2026-12-08).** Measured peaks of dedicated card
+memory on the 4 GB RTX 3050 Ti:
+
+| On DirectML | Peak card memory |
+|---|---|
+| decoder (`q4f16`, 512 slots), idle or short prompt | 2.6 GB |
+| decoder reading a photo prompt (275 tokens) | 3.0 GB |
+| image encoder alone, one 896 x 896 photo | 1.9 GB |
+
+The sum is 4.5 to 4.9 GB, so no setting makes them share the card. (Moving the token
+embedding table to the CPU changes nothing: 2623 against 2627 MB.) They do not need to share
+it: the image encoder's output for a photo is 256 vectors of 2560 numbers (2.6 MB), and the
+decoder only needs those. `llm.rs` now runs the image encoder first for every photo, closes
+its session, and only then loads the decoder. DirectML gives the memory back when the
+session is closed: the whole run peaks at **3.0 GB**.
+
+With that order all six photo prompts ran with both parts on DirectML: the two captions and
+the two yes/no answers are right, and the two read-the-text prompts give the same kind of
+output as before (the clean text image read with one wrong digit, the sign partly garbled).
+The image encoder takes **1.1 s a photo** on DirectML (load 1.1 s) against 28 to 37 s on the
+CPU; the decoder then reads the 275-token prompt in 1.3 to 1.9 s and writes at 196 to 253 ms
+per token with 512 slots.
+
+What this means for the app: Gemma's two parts take turns on the card. For a batch (captions
+while indexing) the image encoder runs over the photos first and the decoder afterwards. For
+one photo while the decoder is already loaded, the decoder has to be closed and loaded again
+(about 7 s) around a 2 s image-encoder turn; that swap was not measured as one run. The card
+is also not free for the default models while Gemma holds 3 GB of it.
 
 On CUDA it is correct and six times faster than the CPU: a Bengali query
 is translated in 0.8 s instead of 3 to 5 s, and a caption decodes in 4 s instead of 18 s. With
@@ -844,5 +874,5 @@ the optional Gemma model.
 NVIDIA pack. Gemma, if turned on, has both paths as well: its decoder runs on DirectML through the
 rewritten graph (`rewrite_gqa.py --static`, with the warm-up step and the cache kept on the
 card) and on the CPU with the downloaded file. **The GPU rule now has no exception.** On a
-4 GB card Gemma's decoder and image encoder cannot share the card, so one of the two runs on
-the CPU there.
+4 GB card Gemma's decoder and image encoder cannot be loaded together, so they take turns on
+the card: the image encoder first, closed before the decoder loads (peak 3.0 GB).

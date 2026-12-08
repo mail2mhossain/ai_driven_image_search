@@ -358,7 +358,9 @@ stays on the CPU and a search never has to swap models on the GPU while indexing
   twice the CPU's speed), whose residual stream must also be kept in float32
   (`spikes/py/residual_f32.py`), because in float16 it overflows on DirectML; the CPU keeps
   the `q4` file. So the GPU rule has no exception. On a 4 GB card Gemma's decoder
-  and image encoder do not fit together, so Auto puts one of them on the CPU. Settings → Processor can turn the
+  (2.6 to 3.0 GB) and image encoder (1.9 GB) cannot be loaded together, so they take turns:
+  the image encoder runs first and its session is closed before the decoder is loaded. Only
+  the image tokens (2.6 MB a photo) pass between them. The peak is then 3.0 GB. Settings → Processor can turn the
   graphics card off.
 - **Platforms:** Windows first. The execution-provider probe, credential storage, file paths and
   installer live in one platform module. On macOS (later) the probe order becomes CoreML → CPU,

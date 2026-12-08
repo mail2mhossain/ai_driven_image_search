@@ -147,12 +147,10 @@ fn main() -> Result<()> {
         }
         e(b.commit_from_file(&p)).with_context(|| format!("load {p}"))
     };
-    let t0 = Instant::now();
-    let tok = e(Tokenizer::from_file(format!("{dir}/tokenizer.json")))?;
-    let mut embed = open(format!("{dir}/onnx/embed_tokens_q4.onnx"), std::env::var("SMRITI_EMBED_CPU").is_err())?;
-    let mut dec = open(format!("{dir}/onnx/{dec_file}"), true)?;
-    println!("load {:.1} s", t0.elapsed().as_secs_f64());
-    let mut vision: Option<Session> = None;
+    // The image encoder runs first, for every photo in the prompt file, and is closed before
+    // the decoder is loaded: on DirectML it needs 1.9 GB of the card for itself and the decoder
+    // 2.6 to 3.0 GB, so the two cannot be on a 4 GB card together.
+    let mut feats: HashMap<String, (Vec<f32>, f64)> = HashMap::new();
     if !vision_path.is_empty() {
         let t = Instant::now();
         let mut b = e(e(e(Session::builder(&env))?.with_optimization_level(GraphOptimizationLevel::Level3))?.with_intra_threads(threads))?;
@@ -164,9 +162,25 @@ fn main() -> Result<()> {
             "cuda" => b = e(b.with_execution_providers([ort::ep::CUDA::default().build().error_on_failure()]))?,
             _ => {}
         }
-        vision = Some(e(b.commit_from_file(&vision_path)).with_context(|| format!("load {vision_path}"))?);
-        println!("vision encoder on {vision_ep}: load {:.1} s", t.elapsed().as_secs_f64());
+        let mut vis = e(b.commit_from_file(&vision_path)).with_context(|| format!("load {vision_path}"))?;
+        println!("image encoder on {vision_ep}: load {:.1} s", t.elapsed().as_secs_f64());
+        for line in std::fs::read_to_string(&a[2])?.lines() {
+            if let Some((p, _)) = line.strip_prefix("@image ").and_then(|r| r.split_once('|')) {
+                if !feats.contains_key(p.trim()) {
+                    let t = Instant::now();
+                    let f = image_features(&mut vis, p.trim())?;
+                    feats.insert(p.trim().to_string(), (f, t.elapsed().as_secs_f64() * 1e3));
+                }
+            }
+        }
+        drop(vis);
+        println!("image encoder closed after {} photo(s), {:.1} s in all", feats.len(), t.elapsed().as_secs_f64());
     }
+    let t0 = Instant::now();
+    let tok = e(Tokenizer::from_file(format!("{dir}/tokenizer.json")))?;
+    let mut embed = open(format!("{dir}/onnx/embed_tokens_q4.onnx"), std::env::var("SMRITI_EMBED_CPU").is_err())?;
+    let mut dec = open(format!("{dir}/onnx/{dec_file}"), true)?;
+    println!("load {:.1} s", t0.elapsed().as_secs_f64());
     let soft_id = i64::from(tok.token_to_id("<image_soft_token>").context("no <image_soft_token>")?);
     // Width of one embedding, read from the decoder's own input.
     let hidden = dec.inputs().iter().find(|o| o.name() == "inputs_embeds").and_then(|o| o.dtype().tensor_shape().map(|s| *s.last().unwrap_or(&0) as usize)).filter(|&h| h > 0).unwrap_or(2560);
@@ -214,16 +228,15 @@ fn main() -> Result<()> {
             None => (None, line),
         };
         let ask = ask.replace("\\n", "\n");
-        let t_img = Instant::now();
+        let mut img_ms = 0.0f64;
         let mut img_feat: Option<Vec<f32>> = None;
         let mut img_part = String::new();
         if let Some(p) = img_path {
-            let vis = vision.as_mut().context("this line has an image; pass --vision <vision_encoder.onnx>")?;
-            let feat = image_features(vis, p)?;
+            let (feat, ms) = feats.get(p).cloned().context("this line has an image; pass --vision <vision_encoder.onnx>")?;
+            img_ms = ms;
             img_part = format!("\n\n<start_of_image>{}<end_of_image>\n\n", "<image_soft_token>".repeat(feat.len() / hidden));
             img_feat = Some(feat);
         }
-        let img_ms = t_img.elapsed().as_secs_f64() * 1e3;
         let prompt = format!("<bos><start_of_turn>user\n{img_part}{ask}<end_of_turn>\n<start_of_turn>model\n");
         let ids: Vec<i64> = e(tok.encode(prompt.as_str(), false))?.get_ids().iter().map(|&x| i64::from(x)).collect();
         // SMRITI_ONE=1 (diagnosis only, wrong text): the prompt is cut to its first token, so
