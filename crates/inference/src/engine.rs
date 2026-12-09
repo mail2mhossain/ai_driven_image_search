@@ -64,6 +64,8 @@ pub struct EngineConfig {
     pub adapter: String,
     /// Where self-test results are kept between runs.
     pub self_test_file: PathBuf,
+    /// Processor threads one model may use. 0: as many as the runtime chooses.
+    pub cpu_threads: usize,
 }
 
 type Reply<T> = Sender<Result<T>>;
@@ -100,6 +102,7 @@ struct Shared {
 
 impl Engine {
     pub fn start(config: EngineConfig) -> Engine {
+        crate::models::CPU_THREADS.store(config.cpu_threads, std::sync::atomic::Ordering::Relaxed);
         let self_tests = std::fs::read_to_string(&config.self_test_file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         let shared = Arc::new(Shared { config, status: Mutex::new(HashMap::new()), self_tests: Mutex::new(self_tests) });
         let spawn = |name: &str| {

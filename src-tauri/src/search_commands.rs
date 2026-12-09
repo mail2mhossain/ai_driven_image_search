@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 
-fn file_label(id: &str) -> &'static str {
+pub(crate) fn file_label(id: &str) -> &'static str {
     match id {
         "detector" => "Object detector (RF-DETR)",
         "inst" => "Same-object encoder (DINOv2)",

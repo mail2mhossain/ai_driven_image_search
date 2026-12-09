@@ -1,0 +1,1 @@
+{"id":"resp_sample","object":"response","status":"completed","model":"gpt-6-luna","output":[{"id":"msg_sample","type":"message","status":"completed","role":"assistant","content":[{"type":"refusal","refusal":"I'm sorry, I can't help with that."}]}],"usage":{"input_tokens":371,"output_tokens":11,"total_tokens":382}}

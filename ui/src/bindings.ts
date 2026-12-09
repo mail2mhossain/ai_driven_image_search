@@ -55,6 +55,33 @@ export const commands = {
 	openQueryPicture: (query: ImageQuery_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<QueryPicture>("open_query_picture", { query }, options),
 	/** Search by image in the given folders. */
 	searchImage: (query: ImageQuery_Deserialize, folderIds: string[], limit: number, options?: InvokeOptions) => __TAURI_INVOKE<SearchResponse_Serialize>("search_image", { query, folderIds, limit }, options),
+	/**
+	 * What Settings → Engines shows: every role, and for the ones with a choice, every engine
+	 * and model that can serve it.
+	 */
+	engineOptions: (options?: InvokeOptions) => __TAURI_INVOKE<RoleOptions_Serialize[]>("engine_options", undefined, options),
+	apiStatus: (options?: InvokeOptions) => __TAURI_INVOKE<ApiStatus[]>("api_status", undefined, options),
+	/** Put a key in the operating system's credential store. It is not written anywhere else. */
+	saveApiKey: (engine: string, key: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("save_api_key", { engine, key }, options),
+	deleteApiKey: (engine: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_api_key", { engine }, options),
+	/** Send the sample picture that ships with the app to the API and return its description. */
+	testApiKey: (engine: string, options?: InvokeOptions) => __TAURI_INVOKE<KeyTest>("test_api_key", { engine }, options),
+	usageReport: (days: number, options?: InvokeOptions) => __TAURI_INVOKE<UsageRow[]>("usage_report", { days }, options),
+	/**
+	 * What `items` requests of a role would cost with the engine chosen for it, and whether
+	 * that is over the spending limit. Zero for an engine on this PC.
+	 */
+	estimateRun: (role: Role, items: number, options?: InvokeOptions) => __TAURI_INVOKE<SpendCheck>("estimate_run", { role, items }, options),
+	/**
+	 * Read every installed model file of the profile in use and compare its checksum. A damaged
+	 * file is deleted, so the download offers it again. Returns the files that were damaged.
+	 */
+	verifyModels: (options?: InvokeOptions) => __TAURI_INVOKE<string[]>("verify_models", undefined, options),
+	/**
+	 * Delete the model files of the profile in use. Indexes are kept; search works again once
+	 * the files are downloaded again.
+	 */
+	deleteModels: (options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_models", undefined, options),
 };
 
 /** Built-in Tauri events */
@@ -94,6 +121,23 @@ export const tauriEvents = {
 };
 
 /* Types */
+/**  An API as the key section of Settings shows it. */
+export type ApiStatus = {
+	engine: string,
+	name: string,
+	has_key: boolean,
+	/**  How long the provider keeps what is sent, shown beside the key field. */
+	retention: string,
+	/**  The model the Test button asks. */
+	test_model: string,
+};
+
+export type Choice = {
+	/**  "local", "anthropic", "gemini" or "openai". */
+	engine: string,
+	model: string,
+};
+
 /**  How much of a folder a search could look at. */
 export type Coverage = Coverage_Serialize | Coverage_Deserialize;
 
@@ -176,6 +220,36 @@ export type EngineModel_Serialize = {
 	/**  The self-test on this PC: passed, or not run because there is no reference. */
 	self_test: boolean | null,
 	note: string | null,
+};
+
+/**  One entry of a role's picker in Settings. */
+export type EngineOption = {
+	choice: Choice,
+	label: string,
+	/**  Runs on this PC. */
+	local: boolean,
+	/**  An API with a key saved, or a local engine this build has. */
+	ready: boolean,
+	note: string,
+};
+
+/**  The engine chosen for each role. Every default runs on this PC. */
+export type Engines = Engines_Serialize | Engines_Deserialize;
+
+/**  The engine chosen for each role. Every default runs on this PC. */
+export type Engines_Deserialize = {
+	describe?: Choice,
+	ground?: Choice,
+	understand?: Choice,
+	rerank?: Choice,
+};
+
+/**  The engine chosen for each role. Every default runs on this PC. */
+export type Engines_Serialize = {
+	describe: Choice,
+	ground: Choice,
+	understand: Choice,
+	rerank: Choice,
 };
 
 export type FileError = {
@@ -339,6 +413,15 @@ export type ImageQuery_Serialize = {
 	scene_weight: number | null,
 };
 
+/**  The reply to the Test button: the shipped sample picture, described by the API. */
+export type KeyTest = {
+	model: string,
+	caption: string,
+	text: string,
+	seconds: number | null,
+	usage: Usage,
+};
+
 /**  A model file as Settings lists it. */
 export type ModelFileStatus = {
 	label: string,
@@ -457,6 +540,38 @@ export type QueryPicture = {
 	objects: Detection[],
 };
 
+/**
+ *  A job whose engine is chosen in Settings. Detection and the two embeddings are not here:
+ *  they always run on this PC, so a folder is searchable with no network.
+ */
+export type Role = 
+/**  Caption and visible text of a picture. */
+"describe" | 
+/**  The box of a phrase in a picture. */
+"ground" | 
+/**  Rewrites and filters from a free-form query. */
+"understand" | 
+/**  Reordering the top results by looking at them. */
+"rerank";
+
+export type RoleOptions = RoleOptions_Serialize | RoleOptions_Deserialize;
+
+export type RoleOptions_Deserialize = {
+	/**  Absent for the roles that always run on this PC. */
+	role?: Role | null,
+	label: string,
+	detail: string,
+	options: EngineOption[],
+};
+
+export type RoleOptions_Serialize = {
+	/**  Absent for the roles that always run on this PC. */
+	role: Role | null,
+	label: string,
+	detail: string,
+	options: EngineOption[],
+};
+
 export type RunState = "idle" | "running" | "paused" | "cancelled" | "done" | "failed";
 
 export type SearchHit = SearchHit_Serialize | SearchHit_Deserialize;
@@ -522,6 +637,16 @@ export type Settings_Deserialize = {
 	profile?: Profile | null,
 	/**  Objects kept per picture when a folder is indexed. */
 	max_objects?: number,
+	/**  The engine for each role. Every default runs on this PC. */
+	engines?: Engines_Deserialize,
+	/**  A paid run whose estimate is above this many US dollars asks first. */
+	spending_limit_usd?: number | null,
+	/**  Processor threads a model may use. 0: all of them. */
+	cpu_threads?: number,
+	/**  Query text may be sent to the API chosen for query understanding. */
+	send_query_text?: boolean,
+	/**  Keep a picture's coordinates in the index. Off: only the place name is kept. */
+	store_gps?: boolean,
 };
 
 export type Settings_Serialize = {
@@ -533,11 +658,30 @@ export type Settings_Serialize = {
 	profile: Profile | null,
 	/**  Objects kept per picture when a folder is indexed. */
 	max_objects: number,
+	/**  The engine for each role. Every default runs on this PC. */
+	engines: Engines_Serialize,
+	/**  A paid run whose estimate is above this many US dollars asks first. */
+	spending_limit_usd: number | null,
+	/**  Processor threads a model may use. 0: all of them. */
+	cpu_threads: number,
+	/**  Query text may be sent to the API chosen for query understanding. */
+	send_query_text: boolean,
+	/**  Keep a picture's coordinates in the index. Off: only the place name is kept. */
+	store_gps: boolean,
 };
 
 export type SkippedCount = {
 	kind: string,
 	count: number,
+};
+
+/**  What a paid run would cost, before it starts. */
+export type SpendCheck = {
+	items: number,
+	estimate_usd: number | null,
+	limit_usd: number | null,
+	/**  The estimate is over the limit: ask before starting. */
+	ask_first: boolean,
 };
 
 /**  What an indexing run is doing. */
@@ -551,6 +695,27 @@ export type Stage =
 "vectors" | 
 /**  Objects in each picture, and the vectors that search by image needs. */
 "objects";
+
+/**  What one request used. Zero for a model on this PC. */
+export type Usage = {
+	input_tokens: number,
+	output_tokens: number,
+	/**  From list prices. */
+	cost_usd: number | null,
+};
+
+/**  What an API was used for on one day. */
+export type UsageRow = {
+	/**  Local date, YYYY-MM-DD. */
+	day: string,
+	engine: string,
+	model: string,
+	requests: number,
+	input_tokens: number | null,
+	output_tokens: number | null,
+	/**  Estimated from list prices. */
+	cost_usd: number | null,
+};
 
 /**  Why a result is in the list: where it stood in one of the lists that were combined. */
 export type WhyMatched = WhyMatched_Serialize | WhyMatched_Deserialize;

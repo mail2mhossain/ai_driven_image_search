@@ -1,7 +1,8 @@
 //! `app.db`: which folders have an index, and `settings.json` beside it.
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, params};
-use smriti_core::{Folder, Overlap, Settings, overlap};
+use smriti_core::roles::Usage;
+use smriti_core::{Folder, Overlap, Settings, UsageRow, overlap};
 use smriti_platform::path_key;
 use std::path::{Path, PathBuf};
 
@@ -12,6 +13,14 @@ CREATE TABLE folders (
   profile TEXT NOT NULL,                   -- model profile this folder is indexed with
   cloud_opt_in INTEGER NOT NULL DEFAULT 0,
   last_indexed_at INTEGER, missing INTEGER DEFAULT 0
+);
+", "
+-- What each API was used for, a row per day and model. Costs are estimates from list prices.
+CREATE TABLE usage (
+  day TEXT NOT NULL, engine TEXT NOT NULL, model TEXT NOT NULL,
+  requests INTEGER NOT NULL DEFAULT 0, input_tokens INTEGER NOT NULL DEFAULT 0,
+  output_tokens INTEGER NOT NULL DEFAULT 0, cost_usd REAL NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, engine, model)
 );
 "];
 
@@ -157,8 +166,54 @@ impl AppStore {
         Ok(())
     }
 
+    /// The user has confirmed that this folder's pictures may be sent to an API.
+    pub fn cloud_opt_in(&self, id: &str) -> Result<bool> {
+        Ok(self.db.query_row("SELECT cloud_opt_in FROM folders WHERE id = ?1", [id], |r| r.get::<_, i64>(0)).optional()?.with_context(|| format!("no folder with id {id}"))? != 0)
+    }
+
+    pub fn set_cloud_opt_in(&self, id: &str, confirmed: bool) -> Result<()> {
+        let n = self.db.execute("UPDATE folders SET cloud_opt_in = ?1 WHERE id = ?2", params![confirmed, id])?;
+        anyhow::ensure!(n == 1, "no folder with id {id}");
+        Ok(())
+    }
+
+    /// Add one request to today's row of the usage ledger.
+    pub fn record_usage(&self, engine: &str, model: &str, usage: &Usage) -> Result<()> {
+        self.db.execute(
+            "INSERT INTO usage (day, engine, model, requests, input_tokens, output_tokens, cost_usd) VALUES (date('now', 'localtime'), ?1, ?2, 1, ?3, ?4, ?5)
+             ON CONFLICT (day, engine, model) DO UPDATE SET requests = requests + 1, input_tokens = input_tokens + excluded.input_tokens,
+               output_tokens = output_tokens + excluded.output_tokens, cost_usd = cost_usd + excluded.cost_usd",
+            params![engine, model, usage.input_tokens, usage.output_tokens, usage.cost_usd],
+        )?;
+        Ok(())
+    }
+
+    /// The ledger of the last `days` days, today included, newest first.
+    pub fn usage(&self, days: u32) -> Result<Vec<UsageRow>> {
+        let mut q = self.db.prepare("SELECT day, engine, model, requests, input_tokens, output_tokens, cost_usd FROM usage WHERE day > date('now', 'localtime', ?1) ORDER BY day DESC, engine, model")?;
+        let rows = q.query_map([format!("-{days} days")], |r| {
+            Ok(UsageRow { day: r.get(0)?, engine: r.get(1)?, model: r.get(2)?, requests: r.get(3)?, input_tokens: r.get::<_, i64>(4)? as f64, output_tokens: r.get::<_, i64>(5)? as f64, cost_usd: r.get(6)? })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The settings file, with what is missing or unreadable in it replaced by the default
+    /// and every number brought back into range. A file from an older version, or one
+    /// edited by hand with a wrong value in it, keeps everything else it says.
     pub fn settings(&self) -> Settings {
-        std::fs::read_to_string(self.data_dir.join("settings.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+        let threads = std::thread::available_parallelism().map(|n| n.get() as u32).unwrap_or(1);
+        let Some(serde_json::Value::Object(file)) = std::fs::read_to_string(self.data_dir.join("settings.json")).ok().and_then(|s| serde_json::from_str(&s).ok()) else {
+            return Settings::default();
+        };
+        let mut good = serde_json::to_value(Settings::default()).expect("settings are plain data");
+        for (key, value) in file {
+            let mut trial = good.clone();
+            trial[&key] = value;
+            if serde_json::from_value::<Settings>(trial.clone()).is_ok() {
+                good = trial;
+            }
+        }
+        serde_json::from_value::<Settings>(good).unwrap_or_default().in_range(threads)
     }
 
     pub fn save_settings(&self, settings: &Settings) -> Result<()> {
@@ -207,6 +262,50 @@ mod tests {
         let mut s = store.settings();
         s.selected_folder = Some(a.id.clone());
         store.save_settings(&s).unwrap();
-        assert_eq!(store.settings().selected_folder, Some(a.id));
+        assert_eq!(store.settings().selected_folder, Some(a.id.clone()));
+
+        assert!(!store.cloud_opt_in(&a.id).unwrap());
+        store.set_cloud_opt_in(&a.id, true).unwrap();
+        assert!(store.cloud_opt_in(&a.id).unwrap());
+        assert!(store.set_cloud_opt_in("nope", true).is_err());
+    }
+
+    #[test]
+    fn settings_file_is_repaired_on_load() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = AppStore::open(tmp.path()).unwrap();
+        let fresh = store.settings();
+        assert!(smriti_core::Role::ALL.iter().all(|r| fresh.engines.of(*r).is_local()));
+        assert!(!fresh.send_query_text && fresh.store_gps && fresh.cpu_threads == 0);
+
+        // An older file (no engines), a wrong type, numbers out of range and an unknown key.
+        std::fs::write(
+            tmp.path().join("settings.json"),
+            r#"{"graphics_use": "off", "max_objects": 99, "spending_limit_usd": -3, "cpu_threads": 100000, "profile": 7, "send_query_text": true, "from_the_future": [1]}"#,
+        )
+        .unwrap();
+        let s = store.settings();
+        assert_eq!(s.graphics_use, smriti_core::GraphicsUse::Off);
+        assert_eq!((s.max_objects, s.spending_limit_usd, s.cpu_threads, s.profile, s.send_query_text), (16, 0.0, 0, None, true));
+        assert_eq!(s.engines, smriti_core::Engines::default());
+
+        std::fs::write(tmp.path().join("settings.json"), "not json").unwrap();
+        assert_eq!(store.settings().max_objects, 8);
+    }
+
+    #[test]
+    fn usage_ledger_adds_up_per_day_and_model() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = AppStore::open(tmp.path()).unwrap();
+        let u = Usage { input_tokens: 300, output_tokens: 30, cost_usd: 0.00005 };
+        store.record_usage("anthropic", "claude-haiku-5-5", &u).unwrap();
+        store.record_usage("anthropic", "claude-haiku-5-5", &u).unwrap();
+        store.record_usage("gemini", "gemini-3.5-flash-lite", &u).unwrap();
+        store.db.execute("INSERT INTO usage (day, engine, model, requests) VALUES ('2020-01-01', 'openai', 'old', 5)", []).unwrap();
+        let rows = store.usage(30).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!((rows[0].engine.as_str(), rows[0].requests, rows[0].input_tokens, rows[0].output_tokens), ("anthropic", 2, 600.0, 60.0));
+        assert!((rows[0].cost_usd - 0.0001).abs() < 1e-12);
+        assert_eq!(store.usage(1).unwrap().len(), 2);
     }
 }

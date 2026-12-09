@@ -3,6 +3,7 @@
 #![cfg_attr(all(not(debug_assertions), target_os = "windows"), windows_subsystem = "windows")]
 
 mod commands;
+mod engine_commands;
 mod search_commands;
 
 use smriti_core::{DownloadProgress, HardwareInfo, Profile, Progress, WindowState};
@@ -40,6 +41,9 @@ pub struct AppState {
     pub download: Mutex<Option<Arc<Download>>>,
     /// The last query picture, decoded: moving the slider searches again without reading it again.
     pub query_picture: Mutex<Option<(String, Arc<image::RgbImage>)>>,
+    /// API keys, in the operating system's credential store.
+    pub keys: Arc<dyn smriti_providers::KeyStore>,
+    pub http: Arc<smriti_providers::Http>,
 }
 
 /// A model download, running or finished.
@@ -83,6 +87,13 @@ impl AppState {
         if h.auto_uses_gpu && h.cards.first().is_some_and(|c| c.dedicated_mb >= 3000) { Profile::Standard } else { Profile::Light }
     }
 
+    /// The settings, with any engine choice this version does not know put back to its default.
+    pub fn settings(&self) -> smriti_core::Settings {
+        let mut settings = self.store.lock().unwrap().settings();
+        smriti_providers::registry::sanitize(&mut settings.engines);
+        settings
+    }
+
     pub fn profile(&self) -> Profile {
         self.store.lock().unwrap().settings().profile.unwrap_or_else(|| self.proposed_profile())
     }
@@ -106,6 +117,7 @@ impl AppState {
             use_gpu: settings.graphics_use == smriti_core::GraphicsUse::Auto && hardware.auto_uses_gpu,
             adapter: hardware.cards.first().map(|c| c.name.clone()).unwrap_or_default(),
             self_test_file: self.data_dir.join("selftest.json"),
+            cpu_threads: settings.cpu_threads as usize,
         });
         *slot = Some(engine.clone());
         Ok(engine)
@@ -196,6 +208,15 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         search_commands::search_text,
         search_commands::open_query_picture,
         search_commands::search_image,
+        engine_commands::engine_options,
+        engine_commands::api_status,
+        engine_commands::save_api_key,
+        engine_commands::delete_api_key,
+        engine_commands::test_api_key,
+        engine_commands::usage_report,
+        engine_commands::estimate_run,
+        engine_commands::verify_models,
+        engine_commands::delete_models,
     ])
 }
 
@@ -234,6 +255,8 @@ fn main() {
                 searcher: smriti_search::Searcher::default(),
                 download: Mutex::new(None),
                 query_picture: Mutex::new(None),
+                keys: Arc::new(smriti_providers::CredentialStore::new()),
+                http: Arc::new(smriti_providers::Http::default()),
             });
             // The window opens maximized. If the user left it at another size, that size returns.
             if let (Some(w), Some(window)) = (saved.filter(|w| !w.maximized), app.get_webview_window("main")) {

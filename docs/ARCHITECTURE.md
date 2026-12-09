@@ -221,13 +221,18 @@ pub trait JointEncoder    { fn dim(&self) -> usize;
 pub trait TextEncoder     { fn dim(&self) -> usize;
                             fn embed_passages(&self, t: &[&str]) -> Result<Vec<Vec<f32>>>;
                             fn embed_query(&self, t: &str) -> Result<Vec<f32>>; }
-pub trait Describer       { fn caption(&self, img: &RgbImage) -> Result<String>;
-                            fn ocr(&self, img: &RgbImage) -> Result<String>; }
-pub trait Grounder        { fn ground(&self, img: &RgbImage, phrase: &str) -> Result<Vec<BBox>>; }
-pub trait QueryRewriter   { fn understand(&self, query: &str) -> Result<ParsedQuery>; }
-                            // ParsedQuery { filters, visual_query, rewrites, sub_queries }
-pub trait Reranker        { fn rerank(&self, query: &str, thumbs: &[RgbImage]) -> Result<Vec<usize>>; }
+pub trait Describer       { fn describe(&self, img: &RgbImage) -> EngineResult<Described>; }
+                            // Described { caption, text, provenance, usage }
+pub trait Grounder        { fn ground(&self, img: &RgbImage, phrase: &str) -> EngineResult<Grounded>; }
+pub trait QueryRewriter   { fn understand(&self, query: &str) -> EngineResult<Understood>; }
+                            // ParsedQuery { visual_query, rewrites, sub_queries, after, before, place, kind }
+pub trait Reranker        { fn rerank(&self, query: &str, thumbs: &[RgbImage]) -> EngineResult<Reranked>; }
 ```
+
+The last four are as built in Phase 3 (`crates/core/src/roles.rs`). Every result carries its
+provenance (engine and model) and what the request used; an error carries a kind (no key, bad
+key, rate limited, unreachable, declined, not confirmed, and so on) that decides whether the
+call is tried again, the job pauses, or, at search time, the local result is shown.
 
 - All embeddings are L2-normalised at the encoder boundary, so similarity is a dot product everywhere.
 - `JointEncoder::embed_text` owns the SigLIP 2 text recipe: lowercase the query (worth +3.7 recall@1
@@ -921,8 +926,11 @@ Tauri 2 app on the same laptop that runs all its local models inside the process
 - **Crate:** a `providers` crate holds the API implementations of the role traits (`Describer`,
   `Grounder`, `Reranker`, `QueryRewriter`, and `JointEncoder` / `TextEncoder` for API embedding
   spaces), an engine registry (kind, models, price,
-  model files needed) and three small hand-written `reqwest` clients: Anthropic Messages, Gemini
-  and OpenAI. There is no fourth provider and no custom endpoint.
+  model files needed) and three small hand-written clients: Anthropic Messages, Gemini
+  (Interactions) and OpenAI (Responses). There is no fourth provider and no custom endpoint.
+  As built: the clients use `ureq`, the blocking library the model downloader already uses.
+  Each API is one file holding its registry entry, its request and the reading of its reply;
+  the prompts are shared, and `router.rs` turns a choice in Settings into an engine.
 - **Settings:** a `settings.json` in the app's config folder holds one `{ engine, model }` choice
   per role, the spending limit, the graphics card switch (auto or off) and CPU threads. Out-of-range
   values are reset on load.

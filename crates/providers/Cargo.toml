@@ -5,3 +5,11 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+serde_json.workspace = true
+smriti-core.workspace = true
+image.workspace = true
+base64 = "0.22"
+# The same HTTP library the model downloader uses: blocking, no async runtime.
+ureq = "3"
+# Windows Credential Manager, and the Keychain on macOS.
+keyring = { version = "3", features = ["windows-native", "apple-native"] }

@@ -120,7 +120,8 @@ pub fn start_indexing(app: AppHandle, state: State<AppState>, id: String, on_pro
         let state = app.state::<AppState>();
         // Without the model files the run catalogues only; a later run adds the vectors.
         let engine = state.engine().ok();
-        let options = smriti_pipeline::Options { geocoder: state.geocoder(), engine: engine.as_ref(), max_objects: state.store.lock().unwrap().settings().max_objects as usize };
+        let settings = state.store.lock().unwrap().settings();
+        let options = smriti_pipeline::Options { geocoder: state.geocoder(), engine: engine.as_ref(), max_objects: settings.max_objects as usize, drop_gps: !settings.store_gps };
         match smriti_pipeline::index_folder(&id, Path::new(&folder.path), &index_dir, &options, &control, &mut report) {
             Ok(p) if p.state == RunState::Done => {
                 let _ = app.state::<AppState>().store.lock().unwrap().mark_indexed(&id);
@@ -194,7 +195,7 @@ pub fn hardware_info(state: State<AppState>) -> HardwareInfo {
 
 #[tauri::command(async)]
 pub fn get_settings(state: State<AppState>) -> Settings {
-    state.store.lock().unwrap().settings()
+    state.settings()
 }
 
 /// Save the settings the UI owns. The window's place and size are kept by the app itself.
@@ -202,10 +203,11 @@ pub fn get_settings(state: State<AppState>) -> Settings {
 pub fn set_settings(state: State<AppState>, settings: Settings) -> Answer<Settings> {
     let store = state.store.lock().unwrap();
     let before = store.settings();
-    let merged = Settings { window: before.window, max_objects: settings.max_objects.clamp(1, 16), ..settings };
+    let mut merged = Settings { window: before.window, ..settings }.in_range(state.hardware().cpu_threads);
+    smriti_providers::registry::sanitize(&mut merged.engines);
     store.save_settings(&merged).map_err(text)?;
     drop(store);
-    if (before.profile, before.graphics_use) != (merged.profile, merged.graphics_use) {
+    if (before.profile, before.graphics_use, before.cpu_threads) != (merged.profile, merged.graphics_use, merged.cpu_threads) {
         state.reset_engine();
     }
     Ok(merged)

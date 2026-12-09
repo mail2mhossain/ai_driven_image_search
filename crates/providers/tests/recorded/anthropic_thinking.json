@@ -1,0 +1,1 @@
+{"id":"msg_01Sample","type":"message","role":"assistant","model":"claude-opus-5-5","content":[{"type":"thinking","thinking":"","signature":"EqRemoved"},{"type":"text","text":"{\"boxes\": [{\"box_2d\": [364, 351, 781, 615]}]}"}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":352,"output_tokens":141}}

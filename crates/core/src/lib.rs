@@ -1,5 +1,8 @@
 //! Pure domain types and rules. No I/O and no model code.
 pub mod fusion;
+pub mod roles;
+
+pub use roles::{Choice, Engines, Role};
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -451,12 +454,102 @@ pub struct Settings {
     pub profile: Option<Profile>,
     /// Objects kept per picture when a folder is indexed.
     pub max_objects: u32,
+    /// The engine for each role. Every default runs on this PC.
+    pub engines: Engines,
+    /// A paid run whose estimate is above this many US dollars asks first.
+    pub spending_limit_usd: f64,
+    /// Processor threads a model may use. 0: all of them.
+    pub cpu_threads: u32,
+    /// Query text may be sent to the API chosen for query understanding.
+    pub send_query_text: bool,
+    /// Keep a picture's coordinates in the index. Off: only the place name is kept.
+    pub store_gps: bool,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { graphics_use: GraphicsUse::Auto, selected_folder: None, window: None, profile: None, max_objects: MAX_OBJECTS as u32 }
+        Settings { graphics_use: GraphicsUse::Auto, selected_folder: None, window: None, profile: None, max_objects: MAX_OBJECTS as u32, engines: Engines::default(), spending_limit_usd: 5.0, cpu_threads: 0, send_query_text: false, store_gps: true }
     }
+}
+
+impl Settings {
+    /// Bring every number back into range, as after a hand-edited or older file.
+    /// Engine choices are checked against the registry by the `providers` crate.
+    pub fn in_range(mut self, processor_threads: u32) -> Settings {
+        self.max_objects = self.max_objects.clamp(1, 16);
+        self.spending_limit_usd = if self.spending_limit_usd.is_finite() { self.spending_limit_usd.clamp(0.0, 10_000.0) } else { 5.0 };
+        if self.cpu_threads > processor_threads {
+            self.cpu_threads = 0;
+        }
+        self
+    }
+}
+
+/// What an API was used for on one day.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+pub struct UsageRow {
+    /// Local date, YYYY-MM-DD.
+    pub day: String,
+    pub engine: String,
+    pub model: String,
+    pub requests: u32,
+    pub input_tokens: f64,
+    pub output_tokens: f64,
+    /// Estimated from list prices.
+    pub cost_usd: f64,
+}
+
+/// One entry of a role's picker in Settings.
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+pub struct EngineOption {
+    pub choice: Choice,
+    pub label: String,
+    /// Runs on this PC.
+    pub local: bool,
+    /// An API with a key saved, or a local engine this build has.
+    pub ready: bool,
+    pub note: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+pub struct RoleOptions {
+    /// Absent for the roles that always run on this PC.
+    pub role: Option<Role>,
+    pub label: String,
+    pub detail: String,
+    pub options: Vec<EngineOption>,
+}
+
+/// An API as the key section of Settings shows it.
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+pub struct ApiStatus {
+    pub engine: String,
+    pub name: String,
+    pub has_key: bool,
+    /// How long the provider keeps what is sent, shown beside the key field.
+    pub retention: String,
+    /// The model the Test button asks.
+    pub test_model: String,
+}
+
+/// The reply to the Test button: the shipped sample picture, described by the API.
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+pub struct KeyTest {
+    pub model: String,
+    pub caption: String,
+    pub text: String,
+    pub seconds: f64,
+    pub usage: roles::Usage,
+}
+
+/// What a paid run would cost, before it starts.
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+pub struct SpendCheck {
+    pub items: u32,
+    pub estimate_usd: f64,
+    pub limit_usd: f64,
+    /// The estimate is over the limit: ask before starting.
+    pub ask_first: bool,
 }
 
 /// The main window as the user left it. Absent on first launch: the window opens maximized.

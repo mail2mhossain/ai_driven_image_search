@@ -46,7 +46,8 @@ The full design is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | 0, part B | Optional in-app language model, Bengali translation and text reading, API checks | Local tests done; API check and real-photo tests open |
 | 1 | App skeleton, folder indexes, scanner, gallery | Done, apart from tests on a real photo folder |
 | 2 | Local models in the app, indexing with them, search by text and by image | Done on the test sets; a real photo folder and the model download from the server are untested |
-| 3 to 9 | Captions, text in pictures, API engines, settings, packaging | Not started |
+| 3 | Engine per role in Settings, API keys, the Anthropic, Gemini and OpenAI clients, usage ledger | Built and tested against stored replies; no call to a real API has been made yet |
+| 4 to 9 | Captions, text in pictures, filters, packaging | Not started |
 
 - [docs/PLAN.md](docs/PLAN.md): the phase-by-phase plan.
 - [docs/PHASE0_RESULTS.md](docs/PHASE0_RESULTS.md): what was measured, including what failed.
@@ -72,7 +73,7 @@ crates/           the application's libraries
   pipeline/       scan, guard, decode, thumbnail, vectors, objects, write
   inference/      ONNX Runtime: the model threads, self-test, model files and their download
   search/         search by text and by image over one or several folders
-  providers/      API clients (empty until Phase 3)
+  providers/      engine registry, API keys, routing, and the Anthropic, Gemini and OpenAI clients
   cli/            smriti-cli: the same store and pipeline without a window
 src-tauri/        the Tauri 2 app: state, commands, window
 ui/               Vite + React + TypeScript

@@ -20,11 +20,19 @@ fn err(e: impl std::fmt::Display) -> anyhow::Error {
     anyhow::anyhow!("{e}")
 }
 
+/// The Processor setting: threads a session may use, 0 for the runtime's own choice. Read
+/// when a model is loaded.
+pub(crate) static CPU_THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// Open a model with every input dimension fixed. Phase 0: with free dimensions the graphics
 /// card is barely faster than the processor, and below the full optimisation level one
 /// model ran without error and gave a different vector.
 fn open(rt: &Runtime, path: &Path, device: Device, dims: &[(&str, i64)]) -> Result<Session> {
     let mut b = Session::builder(&rt.env).map_err(err)?.with_optimization_level(GraphOptimizationLevel::Level3).map_err(err)?;
+    let threads = CPU_THREADS.load(std::sync::atomic::Ordering::Relaxed);
+    if threads > 0 {
+        b = b.with_intra_threads(threads).map_err(err)?;
+    }
     for (name, value) in dims {
         b = b.with_dimension_override(*name, *value).map_err(err)?;
     }

@@ -526,39 +526,92 @@ and API calls are made, before any feature depends on it. Can run alongside Phas
 
 Tasks:
 
-- [ ] Settings file (`settings.json` in the app's config folder, as Dobhashi's `prefs.json`): one
+- [x] Settings file (`settings.json` in the app's config folder, as Dobhashi's `prefs.json`): one
       `Choice { engine, model }` per role, the spending limit, graphics card (auto or off) and CPU
       threads, the switch for sending query text to an API (off), GPS storage and the object
       cap. Defaults are all `local`. Values from an older or hand-edited file are brought
       back into range on load.
-- [ ] `providers` crate: API implementations of the role traits `Describer`, `Grounder`,
+      *As built: the file stays in the data folder beside `app.db`, where Phase 1 put it. An
+      entry that is missing, of the wrong type or unknown is replaced by its default one at a
+      time, so the rest of the file is kept; an engine choice this version does not know goes
+      back to "On this PC". With GPS storage off the coordinates are dropped and the place
+      name is still recorded.*
+- [x] `providers` crate: API implementations of the role traits `Describer`, `Grounder`,
       `Reranker` and `QueryRewriter` (one trait per role, shared with the local models), each
       returning typed results plus provenance; an engine
       registry where each engine states its kind (local or API), its models, its price per unit
       and, for local engines, the model files it needs. A new engine is one file plus one
       registry line.
-- [ ] Three API clients on `reqwest`, hand-written and small: Anthropic Messages, Google Gemini
+      *As built: the traits and result types are in `core::roles`. One API call returns the
+      caption and the visible text together, so `Describer` has one method, `describe`. Each
+      API is one file with its registry entry and a `Chat` implementation; the prompts and
+      the reading of answers are shared (`providers::chat`). No local model implements a
+      role trait yet (Florence-2 arrives in Phase 4), and the `Detector`, `InstanceEncoder`
+      and `JointEncoder` traits left over from Phase 2 are still not cut.*
+- [x] Three API clients on `reqwest`, hand-written and small: Anthropic Messages, Google Gemini
       (also its box output and multimodal embeddings) and OpenAI (also its text embeddings). No
       other provider and no custom endpoint.
-- [ ] Routing: each role resolves to the engine in Settings. No silent switch; the search-time
+      *As built: on `ureq`, not `reqwest`: it is the library the model downloader already
+      uses, it blocks like the traits do, and the app carries no second HTTP stack or async
+      runtime for it. Gemini goes through its Interactions API, OpenAI through Responses.
+      The embedding requests and replies are written and tested; nothing calls them until
+      Phase 6. Models offered: Claude Haiku 5.5 (default), Sonnet 5.5, Opus 5.5; Gemini 3.5
+      Flash-Lite (default), 3.8 Flash; GPT-6 Luna (default), GPT-6.1 Terra.*
+- [x] Routing: each role resolves to the engine in Settings. No silent switch; the search-time
       exception for query understanding and reranking is implemented here, with timeouts,
       bounded retries with backoff, and a concurrency limit per API.
-- [ ] Key storage in the OS credential store through `keyring`: save, delete, exists. Keys are
+      *As built: indexing calls wait 120 s and try up to 4 times (rate limit, overload, no
+      answer), waiting what the provider asks or 0.5 s doubling to 8 s; search calls wait 8 s
+      and try once; 4 requests in flight per API.*
+- [x] Key storage in the OS credential store through `keyring`: save, delete, exists. Keys are
       never serialised to the UI or to files.
-- [ ] Outbound image policy in one function: downscale, re-encode, strip metadata, check the
+- [x] Outbound image policy in one function: downscale, re-encode, strip metadata, check the
       folder's confirmation. Nothing else in the codebase may send image bytes.
-- [ ] Usage ledger: requests, tokens and estimated cost per API, per day; the spending-limit
+      *As built: `providers::outbound::prepare` is the only way to make an `OutboundImage`, and
+      the clients take nothing else. The confirmation is stored per folder and checked; the
+      dialog that asks for it comes with the first feature that sends pictures (Phase 4).*
+- [x] Usage ledger: requests, tokens and estimated cost per API, per day; the spending-limit
       check before a paid run.
-- [ ] UI: Settings → Engines (picker per role), API keys (with the retention notice beside each
+      *As built: the check is the `estimate_run` command; no run calls it yet.*
+- [x] UI: Settings → Engines (picker per role), API keys (with the retention notice beside each
       field and a Test button), Models on this PC (size, download, verify, delete), Processor
       (Graphics use: Auto or Off, with the detected card's name or "no graphics card found";
       CPU threads), Spending.
-- [ ] Tests against recorded responses, so CI needs no keys or network.
+- [x] Tests against recorded responses, so CI needs no keys or network.
+      *As built: the stored replies (`crates/providers/tests/recorded`) were written by hand
+      from each provider's published reference on 2026-12-09, not captured from a live call,
+      because the developer side holds no key. They prove the clients against the documents,
+      not against the services; the Test buttons, run by the user, prove the rest.*
 
 Local and API in this phase: this is the phase that makes the choice possible. The Test button
 beside each key sends a sample image shipped with the app and shows the reply.
 
 **Deliverable:** engine selection that works end to end, with no feature using it yet.
+
+**Exit check, as run on 2026-12-09:**
+
+| Check | Result |
+|---|---|
+| With fresh settings every role shows "On this PC" | Yes, in the window with an empty data folder; the three fixed roles are listed with them |
+| The API clients pass their tests against stored replies | Yes: 23 tests in `providers` (requests, replies, refusals, errors, retries, the limit of requests in flight, routing, the outbound rule, the key store). The replies were written from the providers' reference pages, not captured |
+| A caption for the sample image from each API, with the user's keys | **Not run: this is the user's step.** Settings → API keys → Save, then Test, for each of the three |
+| With the network disabled: starts, searches, reports the API as unreachable | Partly. Search uses no network and still works with APIs chosen for every role. A request to an address that does not answer is reported as unreachable, without the key in the message (unit test). Not run in the window with the PC offline, which needs a saved key |
+| A key is kept only in the credential store | A made-up key saved in the window: shown as saved, the field emptied, not in the page, not in any file of the data folder; deleted again and gone from Credential Manager |
+| A hand-edited settings file | An unknown engine went back to "On this PC", 99 objects became 16, the other entries were kept |
+| Models on this PC: verify and delete | Verify read the 2.6 GB of the standard profile in 75 s and found it intact; a copy with one byte changed was reported and deleted; Delete removed the files of a scratch copy |
+
+Open after this phase:
+
+- No request has reached a real API. The request layouts come from the reference pages read on
+  2026-12-09; two details could not be confirmed there and are read both ways: where Gemini's
+  Interactions reply holds its text (`steps` of type `model_output`, or `outputs`) and whether
+  its embedding reply says `embedding` or `embeddings`. OpenAI's pages give no picture-token
+  factor for GPT-6 Luna and GPT-6.1 Terra, so their estimates assume 1.2.
+- `spike-api` (Phase 0 part B) asks other models than the app now offers. The Test buttons do
+  the same job from inside the app and replace it.
+- The dialog that asks before a folder's pictures are first sent, and the spending question
+  before a paid run, are built as checks and have no caller until Phase 4.
+- The role traits have API implementations only; the local ones come with Florence-2.
 
 **Exit check:** with fresh settings every role shows "On this PC"; the API clients pass their
 recorded-response tests; the user, with their own keys saved in Settings, gets a caption for the

@@ -81,6 +81,7 @@ enum Out {
 /// crashed run leaves every asset either complete or absent, and the next run resumes.
 pub fn index_folder(folder_id: &str, root: &Path, index_dir: &Path, options: &Options, control: &Control, on_progress: &mut dyn FnMut(&Progress)) -> Result<Progress> {
     let geocoder = options.geocoder;
+    let drop_gps = options.drop_gps;
     anyhow::ensure!(root.is_dir(), "the folder {} is not there", root.display());
     let _lock = WriterLock::acquire(index_dir)?;
     let mut ix = IndexDb::open(index_dir)?;
@@ -179,7 +180,7 @@ pub fn index_folder(folder_id: &str, root: &Path, index_dir: &Path, options: &Op
                                 asset.taken_at = d.taken_at;
                                 asset.camera_make = d.camera_make;
                                 asset.camera_model = d.camera_model;
-                                asset.gps = d.gps;
+                                asset.gps = if drop_gps { None } else { d.gps };
                                 if let Some((place, search)) = d.gps.and_then(|(lat, lon, _)| place_of(lat, lon)) {
                                     asset.place = Some(place);
                                     asset.place_search = Some(search);
@@ -269,6 +270,8 @@ pub struct Options<'a> {
     pub engine: Option<&'a Engine>,
     /// Objects kept per picture; 0 means the default.
     pub max_objects: usize,
+    /// Do not keep a picture's coordinates; its place name is still recorded.
+    pub drop_gps: bool,
 }
 
 /// The two vector files of an index, open for appending.

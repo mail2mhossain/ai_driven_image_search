@@ -1,13 +1,35 @@
 import { useEffect, useState } from "react";
 import { commands, type GraphicsUse, type HardwareInfo_Serialize as Hardware, type Profile, type Settings_Serialize as Settings } from "./bindings";
+import { EnginesSection, KeysSection, SpendingSection } from "./Engines";
 import { bytes } from "./format";
 import { ModelDownload, type ModelsState } from "./Models";
 
 export default function SettingsScreen({ settings, models, onChange }: { settings: Settings; models: ModelsState; onChange: (s: Settings) => void }) {
   const [hardware, setHardware] = useState<Hardware | null>(null);
+  // Bumped when a key is saved, deleted or tested: the pickers and the ledger are read again.
+  const [keysVersion, setKeysVersion] = useState(0);
+  const [modelWork, setModelWork] = useState<{ busy?: string; note?: string; bad?: boolean }>({});
+  const installedAny = models.models?.files.some((f) => f.installed) ?? false;
+  const modelAction = (busy: string, work: () => Promise<string>) => {
+    setModelWork({ busy });
+    work()
+      .then((note) => setModelWork({ note }))
+      .catch((e) => setModelWork({ note: String(e), bad: true }))
+      .finally(() => models.refresh());
+  };
+  const verify = () =>
+    modelAction("Checking the files…", () =>
+      commands.verifyModels().then((bad) => (bad.length ? `Damaged and deleted: ${bad.join(", ")}. Download again to replace ${bad.length === 1 ? "it" : "them"}.` : "Every installed file is intact.")),
+    );
+  const remove = () => {
+    if (window.confirm("Delete the downloaded model files of this profile? Indexes are kept. Search stops working until the files are downloaded again."))
+      modelAction("Deleting…", () => commands.deleteModels().then(() => "The model files were deleted."));
+  };
   useEffect(() => {
     commands.hardwareInfo().then(setHardware);
-  }, []);
+    // The model files may have changed on disk since the app started.
+    models.refresh();
+  }, [models.refresh]);
 
   const option = (value: GraphicsUse, label: string, detail: string) => (
     <label className="flex cursor-pointer items-start gap-3 rounded-md border border-line p-3 has-checked:border-accent">
@@ -54,6 +76,8 @@ export default function SettingsScreen({ settings, models, onChange }: { setting
     <div className="h-full overflow-y-auto">
       <div className="mx-auto flex max-w-3xl flex-col gap-4 p-6">
         <h1 className="text-xl font-semibold">Settings</h1>
+        <EnginesSection settings={settings} onChange={onChange} keysVersion={keysVersion} />
+        <KeysSection onChanged={() => setKeysVersion((v) => v + 1)} />
         <section className="rounded-lg border border-line bg-panel p-4">
           <h2 className="text-base font-semibold">Processor</h2>
           <p className="mb-3 text-soft">Where the models run. With Auto, a model that fails its check on the graphics card runs on the processor instead.</p>
@@ -73,10 +97,26 @@ export default function SettingsScreen({ settings, models, onChange }: { setting
             </dl>
           )}
           {hardware?.note && <p className="selectable mt-3 text-warn">{hardware.note}</p>}
+          <label className="mt-4 flex items-center gap-3">
+            <span className="font-semibold">Processor threads per model</span>
+            <select
+              className="rounded-md border border-line bg-panel px-2 py-1"
+              value={settings.cpu_threads}
+              onChange={(e) => onChange({ ...settings, cpu_threads: Number(e.target.value) })}
+            >
+              <option value={0}>All ({hardware?.cpu_threads ?? "…"})</option>
+              {Array.from({ length: hardware?.cpu_threads ?? 0 }, (_, i) => i + 1).map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+            <span className="text-soft">Fewer leaves the PC freer for other work while a folder is indexed. Applies to models loaded from now on.</span>
+          </label>
         </section>
         <section className="rounded-lg border border-line bg-panel p-4">
-          <h2 className="text-base font-semibold">Models</h2>
-          <p className="mb-3 text-soft">All of them run on this PC. A folder is indexed with one profile; after a change of profile, folders are indexed again at their next scan.</p>
+          <h2 className="text-base font-semibold">Models on this PC</h2>
+          <p className="mb-3 text-soft">Downloaded once, then used with no internet. A folder is indexed with one profile; after a change of profile, folders are indexed again at their next scan.</p>
           <div className="flex flex-col gap-2">
             {profile("standard", "Standard", "The better one, most of all for Bengali. Needs a graphics card with 3 GB or more.")}
             {profile("light", "Light", "Smaller downloads and usable without a graphics card. Bengali queries are weaker.")}
@@ -102,6 +142,15 @@ export default function SettingsScreen({ settings, models, onChange }: { setting
           <div className="mt-3">
             <ModelDownload state={models} compact />
           </div>
+          <div className="mt-3 flex items-center gap-2">
+            <button onClick={verify} disabled={!installedAny || !!modelWork.busy} className="rounded-md border border-line px-3 py-1.5 hover:bg-ink/5 disabled:opacity-40">
+              Verify files
+            </button>
+            <button onClick={remove} disabled={!installedAny || !!modelWork.busy} className="rounded-md border border-line px-3 py-1.5 hover:bg-ink/5 disabled:opacity-40">
+              Delete files
+            </button>
+            <span className={`selectable ${modelWork.bad ? "text-bad" : "text-soft"}`}>{modelWork.busy ?? modelWork.note}</span>
+          </div>
           <label className="mt-4 flex items-center gap-3">
             <span className="font-semibold">Objects kept per picture</span>
             <input
@@ -113,6 +162,17 @@ export default function SettingsScreen({ settings, models, onChange }: { setting
               className="w-20 rounded-md border border-line bg-panel px-2 py-1"
             />
             <span className="text-soft">More finds smaller things and makes the index larger. Applies to pictures indexed from now on.</span>
+          </label>
+        </section>
+        <SpendingSection settings={settings} onChange={onChange} version={keysVersion} />
+        <section className="rounded-lg border border-line bg-panel p-4">
+          <h2 className="text-base font-semibold">Privacy</h2>
+          <label className="mt-2 flex cursor-pointer items-start gap-3">
+            <input type="checkbox" className="mt-1 accent-accent" checked={settings.store_gps} onChange={(e) => onChange({ ...settings, store_gps: e.target.checked })} />
+            <span>
+              <span className="font-semibold">Keep where a picture was taken</span>
+              <span className="block text-soft">The coordinates from the picture file are kept in the index on this PC. Off: only the name of the place is kept. Applies to pictures indexed from now on.</span>
+            </span>
           </label>
         </section>
       </div>

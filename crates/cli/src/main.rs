@@ -70,7 +70,7 @@ fn main() -> Result<()> {
                 eprintln!("no place table found: pictures get no place names");
             }
             let engine = if no_models { None } else { Some(models::engine(profile, use_gpu)?) };
-            let options = smriti_pipeline::Options { geocoder: places.as_ref(), engine: engine.as_ref(), max_objects: 0 };
+            let options = smriti_pipeline::Options { geocoder: places.as_ref(), engine: engine.as_ref(), max_objects: 0, drop_gps: false };
             let mut stage = (smriti_core::Stage::Catalogue, Instant::now());
             let p = smriti_pipeline::index_folder(&folder.id, Path::new(&folder.path), &store.index_dir(&folder.id), &options, &Control::default(), &mut |p| {
                 if p.stage != stage.0 {

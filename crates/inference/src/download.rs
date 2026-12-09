@@ -16,6 +16,22 @@ fn address(file: &ModelFile) -> String {
     }
 }
 
+/// Whether the installed file's contents match the manifest's SHA-256.
+pub fn intact(file: &ModelFile, models_dir: &Path) -> Result<bool> {
+    let mut input = std::fs::File::open(models_dir.join(&file.local)).with_context(|| format!("open {}", file.local))?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; 1 << 20];
+    loop {
+        let n = input.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buffer[..n]);
+    }
+    let digest: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    Ok(digest == file.sha256)
+}
+
 /// Download `file` into `models_dir`. A partly downloaded file is continued. `on_bytes` is
 /// told how many bytes of this file are on disk; setting `cancel` stops the download and
 /// keeps what has arrived.

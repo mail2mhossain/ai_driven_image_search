@@ -1,0 +1,1 @@
+{"id":"msg_01Sample","type":"message","role":"assistant","model":"claude-haiku-5-5","content":[{"type":"text","text":"A small red house with a brown roof on a green hill beside a tree, under a sunny blue sky.\nSMRITI 42"}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":318,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":34}}

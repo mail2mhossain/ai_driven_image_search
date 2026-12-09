@@ -27,6 +27,7 @@ pub fn engine(profile: Profile, use_gpu: bool) -> Result<Engine> {
         use_gpu: gpu,
         adapter: cards.first().map(|c| c.name.clone()).unwrap_or_default(),
         self_test_file: data.join("selftest.json"),
+        cpu_threads: 0,
     }))
 }
 
