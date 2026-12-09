@@ -1,0 +1,20 @@
+[package]
+name = "smriti-pipeline"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+blake3.workspace = true
+image.workspace = true
+smriti-core.workspace = true
+smriti-platform.workspace = true
+smriti-store.workspace = true
+fast_image_resize = "5"
+kamadak-exif = "0.6"
+walkdir = "2"
+crossbeam-channel = "0.5"
+
+[dev-dependencies]
+tempfile = "3"

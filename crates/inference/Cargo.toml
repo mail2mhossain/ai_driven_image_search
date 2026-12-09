@@ -1,0 +1,11 @@
+[package]
+name = "smriti-inference"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+# Same pin and API level as the Phase 0 spikes (ONNX Runtime 1.24.x). load-dynamic: the DLL
+# is chosen at run time by full path, never found by name.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "directml", "api-24"] }

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The main window: core APIs and the folder picker. Files are reached only through commands and the scoped asset protocol.",
+  "windows": ["main"],
+  "permissions": ["core:default", "dialog:allow-open"]
+}

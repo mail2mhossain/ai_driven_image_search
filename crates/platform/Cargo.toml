@@ -1,0 +1,12 @@
+[package]
+name = "smriti-platform"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+smriti-core.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Imaging", "Win32_System_Com", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common"] }

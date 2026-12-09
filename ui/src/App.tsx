@@ -1,0 +1,159 @@
+import { Channel } from "@tauri-apps/api/core";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { commands, type Folder_Serialize as Folder, type Progress_Serialize as Progress, type Settings_Serialize as Settings } from "./bindings";
+import Folders from "./Folders";
+import { active } from "./format";
+import Gallery from "./Gallery";
+import SettingsScreen from "./Settings";
+
+type Screen = "gallery" | "folders" | "settings";
+
+export default function App() {
+  const [screen, setScreen] = useState<Screen>("gallery");
+  const [folders, setFolders] = useState<Folder[] | null>(null);
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [progress, setProgress] = useState<Record<string, Progress>>({});
+  // Bumped when a folder's index changed, so its gallery and counts are read again.
+  const [versions, setVersions] = useState<Record<string, number>>({});
+  const [problem, setProblem] = useState<string | null>(null);
+  const lastBump = useRef<Record<string, number>>({});
+
+  const bump = useCallback((id: string) => setVersions((v) => ({ ...v, [id]: (v[id] ?? 0) + 1 })), []);
+  const refreshFolders = useCallback(() => commands.listFolders().then(setFolders).catch((e) => setProblem(String(e))), []);
+
+  useEffect(() => {
+    refreshFolders();
+    commands.getSettings().then(setSettings);
+    commands.indexingStatus().then((all) => setProgress(Object.fromEntries(all.map((p) => [p.folder_id, p]))));
+  }, [refreshFolders]);
+
+  // With no folder yet, the Folders screen is where the user starts.
+  useEffect(() => {
+    if (folders?.length === 0) setScreen("folders");
+  }, [folders]);
+
+  const selected = folders?.find((f) => f.id === settings?.selected_folder) ?? folders?.[0] ?? null;
+
+  const select = useCallback(
+    (id: string) => {
+      if (settings) commands.setSettings({ ...settings, selected_folder: id }).then(setSettings);
+    },
+    [settings],
+  );
+
+  const scan = useCallback(
+    (id: string) => {
+      const channel = new Channel<Progress>();
+      channel.onmessage = (p) => {
+        setProgress((all) => ({ ...all, [id]: p }));
+        const now = Date.now();
+        if (!active(p)) {
+          bump(id);
+          refreshFolders();
+        } else if (now - (lastBump.current[id] ?? 0) > 3000) {
+          // While a scan runs, show what it has added so far every few seconds.
+          lastBump.current[id] = now;
+          bump(id);
+        }
+      };
+      commands.startIndexing(id, channel).catch((e) => setProblem(String(e)));
+    },
+    [bump, refreshFolders],
+  );
+
+  if (!folders || !settings) return null;
+
+  const tab = (name: Screen, label: string) => (
+    <button
+      onClick={() => setScreen(name)}
+      className={`rounded-md px-3 py-1.5 ${screen === name ? "bg-ink/10 font-semibold" : "text-soft hover:bg-ink/5"}`}
+      aria-current={screen === name ? "page" : undefined}
+    >
+      {label}
+    </button>
+  );
+  const running = Object.values(progress).filter(active);
+
+  return (
+    <div className="flex h-full flex-col">
+      <header className="flex items-center gap-4 border-b border-line bg-panel px-4 py-2">
+        <div className="text-lg font-semibold tracking-tight">
+          স্মৃতি <span className="font-normal text-soft">Smriti</span>
+        </div>
+        <nav className="flex gap-1">
+          {tab("gallery", "Gallery")}
+          {tab("folders", "Folders")}
+          {tab("settings", "Settings")}
+        </nav>
+        <div className="flex-1" />
+        {running.length > 0 && (
+          <button onClick={() => setScreen("folders")} className="text-soft hover:text-ink">
+            Scanning {running.map((p) => folders.find((f) => f.id === p.folder_id)?.display_name).join(", ")}…
+          </button>
+        )}
+        {folders.length > 0 && (
+          <label className="flex items-center gap-2 text-soft">
+            Folder
+            <select
+              value={selected?.id ?? ""}
+              onChange={(e) => select(e.target.value)}
+              className="max-w-64 rounded-md border border-line bg-panel px-2 py-1.5 text-ink"
+            >
+              {folders.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.display_name}
+                  {f.missing ? " (not found)" : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+      </header>
+
+      {problem && (
+        <div role="alert" className="selectable flex items-start gap-3 border-b border-line bg-bad/10 px-4 py-2 text-bad">
+          <span className="flex-1">{problem}</span>
+          <button onClick={() => setProblem(null)} className="font-semibold">
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      <main className="min-h-0 flex-1">
+        {screen === "gallery" &&
+          (selected ? (
+            <Gallery key={selected.id} folder={selected} version={versions[selected.id] ?? 0} progress={progress[selected.id]} onScan={() => scan(selected.id)} />
+          ) : (
+            <Empty onGo={() => setScreen("folders")} />
+          ))}
+        {screen === "folders" && (
+          <Folders
+            folders={folders}
+            selected={selected?.id ?? null}
+            progress={progress}
+            versions={versions}
+            onChanged={refreshFolders}
+            onSelect={(id) => {
+              select(id);
+              setScreen("gallery");
+            }}
+            onScan={scan}
+            onProblem={setProblem}
+          />
+        )}
+        {screen === "settings" && <SettingsScreen settings={settings} onChange={(s) => commands.setSettings(s).then(setSettings)} />}
+      </main>
+    </div>
+  );
+}
+
+function Empty({ onGo }: { onGo: () => void }) {
+  return (
+    <div className="flex h-full flex-col items-center justify-center gap-3 text-soft">
+      <p>No folder is added yet.</p>
+      <button onClick={onGo} className="rounded-md bg-accent px-4 py-2 font-semibold text-accent-ink">
+        Add a folder
+      </button>
+    </div>
+  );
+}

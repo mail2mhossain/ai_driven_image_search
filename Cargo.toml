@@ -1,0 +1,29 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/platform", "crates/store", "crates/inference", "crates/providers", "crates/pipeline", "crates/cli", "src-tauri"]
+exclude = ["spikes"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+smriti-core = { path = "crates/core" }
+smriti-platform = { path = "crates/platform" }
+smriti-store = { path = "crates/store" }
+smriti-inference = { path = "crates/inference" }
+smriti-pipeline = { path = "crates/pipeline" }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+specta = { version = "=2.0.0-rc.29", features = ["derive"] }
+blake3 = "1"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp"] }
+
+[profile.release]
+opt-level = 3
+
+# Decoding and hashing are too slow to test with in an unoptimised build.
+[profile.dev.package."*"]
+opt-level = 3

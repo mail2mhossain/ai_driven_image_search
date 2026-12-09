@@ -1,0 +1,40 @@
+@import "tailwindcss";
+
+@theme {
+  /* Latin in the system face; Bengali in the faces Windows and macOS ship. */
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, "Nirmala UI", "Kohinoor Bangla", sans-serif;
+  --color-ink: light-dark(#1c1b19, #ecebe7);
+  --color-soft: light-dark(#6b6862, #a3a099);
+  --color-page: light-dark(#f7f6f3, #171614);
+  --color-panel: light-dark(#ffffff, #201f1c);
+  --color-line: light-dark(#e4e1da, #34322e);
+  --color-accent: light-dark(#0f6b5c, #58c4ad);
+  --color-accent-ink: light-dark(#ffffff, #0d1f1b);
+  --color-warn: light-dark(#a15c00, #e0a24a);
+  --color-bad: light-dark(#b3261e, #f08a80);
+}
+
+:root {
+  color-scheme: light dark;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-page);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.selectable {
+  -webkit-user-select: text;
+  user-select: text;
+}

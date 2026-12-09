@@ -3,9 +3,10 @@
 AI-driven image search for your own photo folders, as a desktop app. Everything runs on your
 PC by default: no account, no server, no photos uploaded.
 
-Smriti is being built by KorpusTech in Rust and Tauri 2. **It is not usable yet.** This
-repository currently holds the design, the plan and the Phase 0 experiments that test the
-design on real hardware. The application code starts in Phase 1.
+Smriti is being built by KorpusTech in Rust and Tauri 2. **It cannot search yet.** The app
+so far (Phase 1) adds folders, catalogues their pictures and shows them in a gallery; the
+models and both searches come in Phase 2. The repository also holds the design, the plan and
+the Phase 0 experiments that test the design on real hardware.
 
 ## What it will do
 
@@ -42,7 +43,8 @@ The full design is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 |---|---|---|
 | 0, part A | Run every default model from Rust, measure speed and correctness | Done, apart from real iPhone HEIC files |
 | 0, part B | Optional in-app language model, Bengali translation and text reading, API checks | Local tests done; API check and real-photo tests open |
-| 1 to 9 | The application | Not started |
+| 1 | App skeleton, folder indexes, scanner, gallery | Done, apart from tests on a real photo folder |
+| 2 to 9 | Models, search, settings, packaging | Not started |
 
 - [docs/PLAN.md](docs/PLAN.md): the phase-by-phase plan.
 - [docs/PHASE0_RESULTS.md](docs/PHASE0_RESULTS.md): what was measured, including what failed.
@@ -61,6 +63,16 @@ Some Phase 0 results on the development laptop (RTX 3050 Ti 4 GB, i7-11800H), fo
 
 ```
 docs/             plan, architecture, Phase 0 results
+crates/           the application's libraries
+  core/           pure types and rules, no I/O
+  platform/       what differs between Windows and macOS: data folder, system codecs, graphics cards
+  store/          app.db (folder registry) and one index.db per folder
+  pipeline/       scan, guard, decode, thumbnail, write
+  inference/      ONNX Runtime (so far: the start-up check)
+  providers/      API clients (empty until Phase 3)
+  cli/            smriti-cli: the same store and pipeline without a window
+src-tauri/        the Tauri 2 app: state, commands, window
+ui/               Vite + React + TypeScript
 models.toml       tested model files with checksums
 spikes/           Phase 0 experiments
   probe/          Rust: image and text encoders, detector, Florence-2, decode benchmark,
@@ -73,6 +85,27 @@ spikes/           Phase 0 experiments
   get_models.sh   resumable model download
 reports/, research_notes/   the model survey behind the design
 ```
+
+## Building the app
+
+On a Windows PC with Rust (stable), Node.js and the Tauri CLI (`cargo install tauri-cli`):
+
+1. Put Microsoft's DirectML build of ONNX Runtime 1.24 (`onnxruntime.dll`, `DirectML.dll`,
+   `onnxruntime_providers_shared.dll`) in `third_party/onnxruntime-directml/`. The installer
+   carries these three files.
+2. Make the place table. From <https://download.geonames.org/export/dump/> put
+   `cities1000.txt` (from the zip), `admin1CodesASCII.txt` and `countryInfo.txt` in
+   `third_party/geonames/raw/`, and the unpacked `alternatenames/BD.zip` and `IN.zip` in
+   `third_party/geonames/raw/alt/`. Then `cargo run --release -p smriti-cli -- places
+   third_party/geonames/raw third_party/geonames/places.tsv`. The installer carries the table.
+3. `npm install --prefix ui`
+4. From `src-tauri`: `cargo tauri dev` to run it, or `cargo tauri build` for the installer
+   (`target/release/bundle/nsis/`).
+
+`cargo test --workspace` runs the tests; `cargo test -p smriti export_bindings` rewrites
+`ui/src/bindings.ts` after a command or a type changes. `target/release/smriti-cli` catalogues
+a folder without the window; run it with no arguments for its commands. Both keep their data
+in `%LOCALAPPDATA%\com.korpustech.smriti`, or in `SMRITI_DATA_DIR` when that is set.
 
 ## Running the spikes
 
@@ -96,6 +129,8 @@ and build output are not in the repository.
 
 Smriti will be distributed as freeware by KorpusTech at <https://korpustech.com/tools>. No
 open-source licence is granted for the contents of this repository at this time.
+
+Place names come from [GeoNames](https://www.geonames.org/), licensed under CC BY 4.0.
 
 The models it uses are the work of their authors and keep their own licences (Apache 2.0 and
 MIT for the defaults); see `models.toml` for the repositories.

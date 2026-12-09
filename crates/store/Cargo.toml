@@ -1,0 +1,16 @@
+[package]
+name = "smriti-store"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde_json.workspace = true
+blake3.workspace = true
+smriti-core.workspace = true
+smriti-platform.workspace = true
+rusqlite = { version = "0.43", features = ["bundled"] }
+
+[dev-dependencies]
+tempfile = "3"

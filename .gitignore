@@ -3,6 +3,7 @@ target/
 **/*.rs.bk
 *.pdb
 spikes/tauri-spike/src-tauri/gen/
+src-tauri/gen/
 
 # Frontend
 node_modules/

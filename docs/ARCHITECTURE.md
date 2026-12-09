@@ -190,6 +190,7 @@ ai_driven_image_search/
 ├─ Cargo.toml                 # workspace
 ├─ crates/
 │  ├─ core/                   # pure: domain types, config, fusion, collapse, query parsing
+│  ├─ platform/               # what differs by OS: data folder, system codecs, graphics cards, key storage
 │  ├─ inference/              # ort sessions, pre/post-processing, model registry + download
 │  ├─ providers/              # engine registry, settings routing, Anthropic / Gemini / OpenAI clients, keys
 │  ├─ store/                  # SQLite schema/migrations, vector index, thumbnails

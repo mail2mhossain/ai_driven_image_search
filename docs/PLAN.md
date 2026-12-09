@@ -327,38 +327,52 @@ the order of work in Phase 4.
 
 Tasks:
 
-- [ ] Cargo workspace: `core`, `store`, `inference`, `providers`, `pipeline`, `cli`, `src-tauri`; `ui/`
-      with Vite + React + TypeScript; typed commands with `tauri-specta`.
-- [ ] `store`: `app.db` with the folder registry and migrations; one index directory per
-      folder (`index.db`, thumbnails, vector cache) with the schema from ARCHITECTURE.md section 4
+- [x] Cargo workspace: `core`, `platform`, `store`, `inference`, `providers`, `pipeline`, `cli`,
+      `src-tauri`; `ui/` with Vite + React + TypeScript; typed commands with `tauri-specta`
+      (`ui/src/bindings.ts` is generated). `providers` is empty until Phase 3.
+- [x] `store`: `app.db` with the folder registry and migrations; one index directory per
+      folder (`index.db`, thumbnails) with the schema from ARCHITECTURE.md section 4
       (`assets`, `files` with folder-relative paths, `items`, `assets_fts`, `spaces`, `meta`);
-      WAL mode, single writer per index.
-- [ ] Folder lifecycle: add (refusing a folder inside or containing an existing one), remove
+      WAL mode, single writer per index (a lock file refuses a second writer).
+      `assets.event_id` is left to the migration that creates the events table (Phase 5).
+- [x] Folder lifecycle: add (refusing a folder inside or containing an existing one), remove
       (deletes only that index directory), relocate (path changed, index kept), missing-folder state.
-- [ ] The main window opens **maximized** (`"maximized": true` in `tauri.conf.json`), and on
-      later launches too unless the user left it at another size.
-- [ ] Graphics card check at start-up: is a card present, does the GPU provider register, and
-      its name and memory. The result is stored for the session and shown in Settings →
-      Processor; **Graphics use** defaults to Auto and follows this check.
-- [ ] A platform module for paths, credential storage and the execution-provider probe; no
-      Windows-only API outside it. A macOS compile check needs a Mac or a hosted macOS build
+- [x] The main window opens **maximized** (`"maximized": true` in `tauri.conf.json`), and on
+      later launches too unless the user left it at another size. The size is saved from a
+      separate thread on each move or resize: asking the window for its size inside its own
+      event callback deadlocks on Windows.
+- [x] Graphics card check at start-up: is a card present, does the runtime carry its GPU
+      provider, and the card's name and memory. The result is kept for the session and shown
+      in Settings → Processor; **Graphics use** defaults to Auto and follows this check.
+      Whether a session then computes correctly on the card is the per-model self-test of Phase 2.
+- [x] A platform crate for paths, the system codecs and the graphics card list; no
+      Windows-only API outside it. Credential storage joins it in Phase 3 with the API keys.
+      A macOS compile check needs a Mac or a hosted macOS build
       runner (the Tauri crates cannot be checked for macOS from Windows), so it starts when the
-      repository has a remote with CI; until then the module boundary is the safeguard.
-- [ ] Scanner and three-level guard: path/size/mtime, BLAKE3, pHash near-duplicate alias.
-- [ ] Decode JPEG, PNG, BMP, WebP and HEIC (HEIC by the route chosen in Phase 0, through the
-      platform module; a multi-image HEIC yields its primary image). EXIF orientation applied once; EXIF date, camera and GPS; offline reverse
-      geocoding from a bundled GeoNames table, cut down at build time to cities with their
-      English and Bengali names; 512 px JPEG thumbnails at quality 85. Resizing uses the
-      `fast_image_resize` crate (Phase 0: 16 times faster than the `image` crate's resize, and
-      the pure-Rust WebP encoder is lossless only). HEIC comes out of the Windows codec already
-      upright, so orientation is not applied to it again.
-- [ ] The scanner counts files it cannot decode (RAW, video, and HEIC on a PC without the
+      repository has a remote with CI; until then the crate boundary is the safeguard.
+- [x] Scanner and three-level guard: path/size/mtime, BLAKE3, pHash near-duplicate alias. The
+      alias test also requires the same shape (width / height within 2 %): the hash is taken
+      from a square reduction, so a stretched copy otherwise passed as the same picture.
+- [x] Decode JPEG, PNG, BMP, WebP and HEIC (HEIC through the platform crate; a multi-image
+      HEIC yields its primary image). EXIF orientation applied once; EXIF date, camera and GPS;
+      512 px JPEG thumbnails at quality 85 with the `fast_image_resize` crate. HEIC comes out
+      of the Windows codec already upright, so orientation is not applied to it again.
+- [x] Offline reverse geocoding from a bundled table cut down from GeoNames
+      (`smriti-cli places` makes `places.tsv`, 9 MB: 172,371 places of 1,000 people or more).
+      A photo gets the nearest place within 60 km: city, region and country in English, and
+      the Bengali names go into the keyword index beside them. A scan also fills in pictures
+      catalogued before the table was there. **Bengali names are thin:** GeoNames has a
+      Bengali-script name for 5,574 of the places (34 of Bangladesh's 249 towns; all its
+      divisions). Countries have English names only, because the full alternate-names file
+      (190 MB) was not fetched: the server gave about 10 KB a second.
+- [x] The scanner counts files it cannot decode (RAW, video, and HEIC on a PC without the
       codec) by type, and the Folders screen shows the count and, for HEIC, what to install.
-- [ ] Bounded-channel pipeline skeleton with pause, cancel and per-asset errors; progress is
+- [x] Bounded-channel pipeline skeleton with pause, cancel and per-asset errors; progress is
       saved as it goes, so a 50,000-photo folder can be indexed over several sessions.
-- [ ] Tauri shell: asset protocol scoped to thumbnails and added folders, strict CSP, `dialog` and
-      `opener` plugins only; progress over channels.
-- [ ] UI: Folders screen (add, remove, relocate, per-folder status, progress, error list), a
+- [x] Tauri shell: asset protocol scoped to thumbnails and added folders, strict CSP, `dialog` and
+      `opener` plugins only; progress over channels. Commands that read the disk run off the
+      main thread.
+- [x] UI: Folders screen (add, remove, relocate, per-folder status, progress, error list), a
       folder switcher visible on every screen, and a virtualized gallery of the selected folder.
 
 Local and API in this phase: none; no model is involved.
@@ -368,6 +382,27 @@ Local and API in this phase: none; no model is involved.
 **Exit check:** adding a 1,000-image folder shows thumbnails with date and place; a generated
 50,000-file folder is catalogued and its gallery scrolls smoothly; a second run skips every file; a renamed file is recognised without re-processing; a rotated
 phone photo shows upright, in JPEG and in HEIC; files with Bengali names and paths longer than 260 characters work; a second folder gets a separate index, and removing it leaves the first untouched.
+
+
+**Exit check, as run on 2026-12-09** (development laptop; test folders in a scratch directory):
+
+| Check | Result |
+|---|---|
+| 1,000-image folder shows thumbnails with date and place | Not run: no real photo folder yet. A 56-file mixed folder shows thumbnails and dates, and its one photo with coordinates shows "Gulshan, Bangladesh" and is found by the keywords Bangladesh and ঢাকা |
+| Generated 50,000-file folder is catalogued | 113 s (441 small JPEGs a second, 15 decode threads) |
+| Its gallery scrolls smoothly | 60 frames a second while scrolling 600 px a frame, worst frame 33 ms; a page of 200 is read in 26 to 72 ms |
+| A second run skips every file | 50,000 unchanged in 0.3 s |
+| A renamed file is recognised without re-processing | Yes: recorded as moved, not decoded |
+| A rotated phone photo shows upright, in JPEG and in HEIC | Yes, with test files made on the PC; real iPhone files still to be tried |
+| Bengali names and paths longer than 260 characters | Yes: a 467-character path, JPEG and HEIC |
+| A second folder gets a separate index; removing it leaves the first untouched | Yes |
+| Pause, resume, stop, and continuing a stopped scan | Yes, from the Folders screen |
+| Window maximized on first launch; a changed size returns | Yes |
+| Installable build | `Smriti_0.1.0_x64-setup.exe`, 18 MB, built; not installed or signed |
+
+Real photos decode slower than the generated ones: the mixed folder ran at about 72 pictures a
+second. The generated pictures are also too alike for the near-duplicate test to mean
+anything on them (a third were recorded as aliases).
 
 ---
 
