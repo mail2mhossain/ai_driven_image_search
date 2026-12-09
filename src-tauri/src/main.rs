@@ -104,6 +104,15 @@ impl AppState {
     }
 
     pub fn models_dir(&self) -> PathBuf {
+        // Run from source, the models already in the repository's `models` folder are used
+        // when nothing says otherwise and the data folder has none of its own.
+        #[cfg(debug_assertions)]
+        if std::env::var_os("SMRITI_MODELS_DIR").is_none() && !self.data_dir.join("models").is_dir() {
+            let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../models");
+            if here.is_dir() {
+                return here;
+            }
+        }
         smriti_inference::manifest::models_dir(&self.data_dir)
     }
 

@@ -129,7 +129,7 @@ The first build takes several minutes. The window then opens, and a change to a 
 
 **First start.** The model files are not in the repository. The Search screen offers to
 download them (2.6 GB for the standard profile, 1.1 GB for the light one) and checks each
-against its SHA-256. If the files are already on the disk, point the app at their folder
+against its SHA-256. A run from source uses the repository's own `models` folder when it is there. If the files are somewhere else on the disk, point the app at their folder
 before starting it, and nothing is downloaded:
 
 ```powershell
