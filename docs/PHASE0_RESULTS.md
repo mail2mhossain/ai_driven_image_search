@@ -705,8 +705,123 @@ which shifts every later index.
 only. Real photos of signs, banners, handwriting and low-resolution screenshots are untested
 and this is an older model, so the answer for real photos waits for the test folder. At 0.3 to
 0.4 s per line it must run only on photos the image-type filter marks as containing text, as
-already decided for Florence-2's text reading. It has not been ported to Rust; the port is a
-resize, one model call and a CTC decode per line.
+already decided for Florence-2's text reading.
+
+### The Rust port, and text in real pictures (2026-12-09)
+
+`spikes/probe/src/ocr.rs` is the port: the same two models through `ort`, the same steps as
+`ocr.py` (resize, detector, connected regions of the probability map, one recogniser call and
+a CTC decode per region). Run on twelve images: the two rendered Bengali test images and ten
+of the 38 article images (screenshots, posters, a phone screen).
+
+| Check | Result |
+|---|---|
+| Rust on the CPU against Python, the two rendered Bengali images (10 regions) | identical text and boxes |
+| Rust on the CPU against Python, the ten article images (140 regions) | same text on large clear lines; boxes differ by 1 to 4 pixels, one region more or less on three images, and small or faint text reads differently |
+| Rust on DirectML against Rust on the CPU, all 150 regions | identical text |
+
+The differences from Python are in the pictures given to the models, not in the models: the
+JPEG decoder and the resize filter are not the same code as Pillow's, and both test PNGs
+match exactly. Text that changes with a one-pixel shift was not being read in either version
+(see below), so nothing readable is lost.
+
+**Speed, and one thing DirectML needs.** With the recogniser loaded as downloaded (any
+width), DirectML is no faster than the CPU: 300 to 450 ms a line on both. The time is in the
+convolutions (286 of 300 ms in a CPU profile; the two LSTM layers take 14 ms), which is work
+a card does well, so the cause is the changing input width; padding widths to a multiple of
+64 or 128 did not help. Loading the session for one fixed width does:
+
+| Recogniser, per line | CPU | DirectML |
+|---|---|---|
+| any width (as downloaded) | 300 to 450 ms | 330 to 480 ms |
+| fixed width 256 | not measured | 25 ms |
+| fixed width 512 | not measured | 48 ms |
+| fixed width 1024 | about 880 ms | 94 ms |
+| fixed width 2048 | not measured | 200 ms |
+
+Time grows with the width, so one wide session is wasteful on the CPU (a short line pays
+for 1024 columns) and the CPU keeps the any-width session. On the card the app loads the
+recogniser for a few fixed widths (256, 512, 1024) and pads each line on the right to the
+next one. Padding changes a character now and then at the end of a line (the danda that was
+read as "]" became "া"), so the padded form is what the gold set is judged on. The detector
+takes 25 to 80 ms on DirectML and 60 to 160 ms on the CPU with a different size for every
+image. The 53 ms a line in the table of the next section was measured with one line
+repeated, that is one width.
+
+**What it reads in real pictures** (Latin text only; there is no real photo with Bengali
+text in the sample set):
+
+- Body text in screenshots is read well: "Member-only story", "Artificial Intelligence",
+  "Worried About Seedream 5.5", "created one of the most compelling Alimage generators of
+  2026." Typical faults are a dropped space and I for l.
+- Display type is read badly. A sale poster's "ONLY 48 HOURS LEFT!" in heavy slanted
+  capitals came out as "ONII", "48[{0U[;$", "[EFTI", though "50%", "OFF", "SHOP", "NOW",
+  "starts", "today" on the same poster are right. A serif headline "YOU DON'T HAVE IT ALL
+  FIGURED OUT." gave "HAVEII", "ALI", "FIURED", "0UT".
+- Very small text (10 to 15 pixels high) is noise.
+- Chinese text on a poster is returned as Bengali and Latin characters, because the model
+  has no others, and icons (stars, arrows, a battery) are returned as stray characters.
+  Nothing marks these as unreliable: the recogniser's confidence is not used yet.
+- Regions: the detector found the text lines in every image with printed text. In the one
+  photo of a handwritten note, seen at an angle, it found nothing.
+
+So for keyword search over screenshots and documents it is useful as it is; for posters and
+signs it finds some of the words. Two things are needed before its output is stored: a
+confidence cut-off per region (the mean of the best probability over the steps), and
+dropping regions under about 16 pixels high.
+
+### Bengali text in real photos (26 photos of signs, 2026-12-09)
+
+The sample set has no real photo with Bengali text, so 26 photos of signs, nameplates, plaques
+and boards in Bangladesh and West Bengal were taken from Wikimedia Commons at 1600 pixels wide
+(`spikes/data/bn_real`, not in the repository; `SOURCES.tsv` there lists each file's page,
+author and licence: CC BY-SA or CC0). On 21 of them the Bengali words on the sign were typed
+out by eye (`spikes/py/ocr_truth.tsv`, 109 words) and `spikes/py/ocr_words.py` counts the
+words the reader returned exactly. The other five have text too small to read by eye or no
+Bengali text of their own.
+
+| Detector's longer side | Regions found | Words exactly right |
+|---|---|---|
+| 960 (as in the spike) | 154 | 59 of 109 |
+| 1600 | 210 | 60 of 109 |
+
+The CPU and DirectML gave the same text for every region.
+
+**About half the words come back right, and which half is predictable.**
+
+- **Read fully:** large, clean, printed lettering that fills a good part of the frame. Nine
+  photos scored every word: station and road nameplates ("দুর্গাপুর", "কামরাংগীর চর"),
+  "ওভারটেকিং নিষেধ -ঢাকা দক্ষিণ সিটি কর্পোরেশন", "বামে রাস্তা", "পার্কিং", "পানীয় জল".
+- **Read mostly:** a printed plaque with eight lines scored 20 of 29. Its five straight lines
+  in plain type are right to the letter, date included; the curved heading and the line in a
+  condensed decorative face are not.
+- **Not read:** stencilled letters ("বকুল ঘাট" came back as "রকুল", "ঘট"), brush lettering
+  on a cafe wall (4 of 11, and the four are the cafe's name and tagline in plain type at the top), text on a curve (a
+  regiment's sign: no regions at all), weathered paint, and small signs in a wide street
+  scene.
+- **Near misses:** many wrong words are wrong by one letter ("প্রস্বাবখানা" for
+  "প্রস্রাবখানা", "খূজম" for "খুলনা"). An exact keyword search does not find those.
+- **Other scripts:** Hindi and Urdu on the same nameplate come back as strings of Bengali
+  letters and symbols. This is the same noise as the Chinese text above and needs the same
+  confidence cut-off.
+- **Dense boards:** an information board with about 25 lines of small white text was not
+  detected at either size; only its sub-heading was found.
+
+**A larger detector input is not a cure.** At 1600 it finds lines that 960 misses (the office
+nameplate went from 5 to 7 of 16) and it also splits and misreads lines that 960 had right, so
+the total moves by one word. It costs about 70 ms more per photo for the detector and reads
+56 more regions.
+
+**What this means for the app.** The local reader is worth having for clean printed Bengali:
+nameplates, printed notices, plaques, and by extension screenshots and scanned pages. It is
+not dependable for painted, stencilled, curved or small text, which is much of what Bengali
+signs in photos look like. Text it stores can find a photo; a photo it cannot read is found
+only through the picture search or an API describer. Three things could raise the score and
+are untested: reading each region at two sizes and keeping the more confident one, matching
+keywords with one letter of tolerance, and the API describers on the same 26 photos.
+
+**Still open:** handwriting, printed forms and phone screenshots in Bengali; the confidence
+cut-off, which needs these photos to set its value.
 
 ## Cloud providers (`spikes/api`)
 

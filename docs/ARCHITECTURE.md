@@ -257,7 +257,7 @@ model that produced it, so changing one model re-embeds only that space.
 | Caption text encoder | BGE-M3, 1024-d, multilingual, on CPU | MIT | Qwen3-Embedding-0.6B (Apache 2.0); bge-base-en-v1.5 for an English-only profile |
 | Query rewriter | rule-based | — | the optional in-app language model (Gemma 3 4B, ONNX, on CPU; 15 to 20 s per query in Phase 0) |
 | Bengali query translator | opus-mt-bn-en, 8-bit, on CPU (36 ms per query) | Apache 2.0 | IndicTrans2 distilled (MIT); the in-app language model; an API |
-| Bengali text reader | PP-OCRv5 mobile detector + EasyOCR Bengali recogniser, on CPU | Apache 2.0 | an API describer; Tesseract `ben` (Apache 2.0, C++ library) |
+| Bengali text reader | PP-OCRv5 mobile detector + EasyOCR Bengali recogniser, on the CPU or on DirectML with fixed widths | Apache 2.0 | an API describer; Tesseract `ben` (Apache 2.0, C++ library) |
 
 Excluded by the freeware requirement: all Ultralytics YOLO models (AGPL-3.0), DEIMv2 (non-commercial), the RF-DETR sizes outside Nano/Small/Medium/Large (Roboflow PML
 licence), YOLOv9/v10/v12/v13 and YOLOE/YOLO-World (GPL or AGPL), Jina embedding models (CC BY-NC).
@@ -304,8 +304,15 @@ licence), YOLOv9/v10/v12/v13 and YOLOE/YOLO-World (GPL or AGPL), Jina embedding 
   text detector (4.8 MB) and EasyOCR's Bengali recogniser (215 MB as ONNX, also reads Latin
   letters and both sets of digits), both Apache 2.0. On rendered test images it read every
   word of ten lines and 7 lines exactly, at 0.3 to 0.4 s per line on the CPU, so it runs only
-  on photos the image-type filter marks as containing text. It is unverified on real photos;
-  if it fails there, Bengali text in photos needs an API describer and the UI says so. The
+  on photos the image-type filter marks as containing text. The Rust port gives the same
+  text on the CPU and on DirectML. On DirectML the recogniser is loaded for a few fixed
+  widths (256, 512, 1024) and each line is padded to the next one: 25 to 94 ms a line,
+  against no gain at all when the width is left free. The CPU keeps the free-width session.
+  A region is stored only above a confidence cut-off and a minimum height, because icons,
+  other scripts and tiny text otherwise come back as stray characters. On real screenshots
+  it reads body text well and heavy display type badly; on real photos of Bengali signs it
+  returned about half the words exactly (clean printed lettering yes; stencilled, painted, curved or
+  small text no), so for those photos Bengali text needs an API describer and the UI says so. The
   in-app language model is not a route: in Phase 0 its image input took about 19 s per photo
   and misread words on a Bengali sign that the dedicated reader got right.
 - **Keyword search:** the FTS5 tokenizer has to keep Bengali words intact (vowel signs and

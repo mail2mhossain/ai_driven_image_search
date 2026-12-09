@@ -253,7 +253,13 @@ Tasks, part B:
 - [x] Look for a dedicated local OCR model that reads Bengali and has a usable licence and ONNX
       export; test one if found. *Result: EasyOCR's Bengali recogniser (Apache 2.0, 215 MB ONNX)
       with the PP-OCRv5 mobile detector read 7 of 10 rendered lines exactly and every word of
-      all 10; 0.3 to 0.4 s per line on the CPU. Real photos are untested.*
+      all 10; 0.3 to 0.4 s per line on the CPU. Ported to Rust (`spikes/probe/src/ocr.rs`):
+      same text as Python on the rendered images, same text on the CPU and on DirectML. On
+      DirectML the recogniser must be loaded for fixed widths (25 ms a line at 256, 94 ms at
+      1024; as downloaded it is as slow as the CPU). On ten real screenshots and posters it
+      reads body text well and heavy display type badly. On 26 real photos of
+      Bengali signs from Wikimedia Commons it returned 59 of 109 words exactly: clean printed
+      lettering is read fully, stencilled, painted, curved and small text is not.*
 - [ ] `spike-api` (written in `spikes/api`, builds, sends nothing without a key; **waits for
       the user's run**): a small Rust program with `reqwest` that sends one thumbnail and a caption
       prompt to Anthropic, Gemini and OpenAI, one image to Gemini's embedding endpoint and one
@@ -306,7 +312,7 @@ branch of the merged decoder file, and the two branches cut into separate files 
 same text as the CPU. The image encoder is far faster on the GPU; the decoder is about as fast
 on the CPU, so Auto chooses per part. Florence-2 does not read Bengali; part B found a local route for
 Bengali text (EasyOCR's Bengali recogniser as ONNX behind the PP-OCRv5 text detector, both
-Apache 2.0, 220 MB), which read rendered Bengali well and is untested on real photos. BGE-M3 matched Bengali scene descriptions to English captions with a wide margin and
+Apache 2.0, 220 MB), which read rendered Bengali well and about half the words on real photos of signs (clean printed lettering yes; painted, curved or small text no). BGE-M3 matched Bengali scene descriptions to English captions with a wide margin and
 is correct in FP16 on DirectML. The keyword tables use `unicode61` with the mark categories.
 Pass 2 is the slow pass: about 9 hours of short captions for 50,000 photos with the FP32
 decoder and about 7 with the 8-bit one (the FP16 decoder is three times slower on the CPU and is

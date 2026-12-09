@@ -47,3 +47,7 @@ path = "src/mt.rs"
 [[bin]]
 name = "same"
 path = "src/same.rs"
+
+[[bin]]
+name = "ocr"
+path = "src/ocr.rs"
