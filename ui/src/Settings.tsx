@@ -1,14 +1,77 @@
+import { getVersion } from "@tauri-apps/api/app";
 import { useEffect, useState } from "react";
-import { commands, type GraphicsUse, type HardwareInfo_Serialize as Hardware, type Profile, type Settings_Serialize as Settings } from "./bindings";
+import {
+  commands,
+  type GraphicsUse,
+  type HardwareInfo_Serialize as Hardware,
+  type Profile,
+  type Settings_Serialize as Settings,
+} from "./bindings";
 import { EnginesSection, KeysSection, SpendingSection } from "./Engines";
 import { bytes } from "./format";
 import { ModelDownload, type ModelsState } from "./Models";
 
-export default function SettingsScreen({ settings, models, onChange }: { settings: Settings; models: ModelsState; onChange: (s: Settings) => void }) {
+type Tab =
+  | "engines"
+  | "models"
+  | "keys"
+  | "spending"
+  | "processor"
+  | "privacy"
+  | "about";
+const TABS: [Tab, string][] = [
+  ["engines", "Engines"],
+  ["models", "Models"],
+  ["keys", "API keys"],
+  ["spending", "Spending"],
+  ["processor", "Processor"],
+  ["privacy", "Privacy"],
+  ["about", "About"],
+];
+
+/** What each model file is for, shown on its card. All are Apache 2.0. */
+const MODEL_NOTES: [string, string][] = [
+  [
+    "RF-DETR",
+    "Apache 2.0 · Finds the objects in a picture, so one of them can be searched for.",
+  ],
+  [
+    "DINOv2",
+    "Apache 2.0 · Tells whether two pictures show the same object or place. Used by search by image.",
+  ],
+  [
+    "Picture encoder",
+    "Apache 2.0 · Turns each picture into the numbers that words are matched against.",
+  ],
+  [
+    "Query encoder (",
+    "Apache 2.0 · Turns a typed query, English or Bengali, into the same kind of numbers.",
+  ],
+  [
+    "word list",
+    "Apache 2.0 · Splits a query into the pieces the query encoder reads.",
+  ],
+];
+
+export default function SettingsScreen({
+  settings,
+  models,
+  onChange,
+}: {
+  settings: Settings;
+  models: ModelsState;
+  onChange: (s: Settings) => void;
+}) {
   const [hardware, setHardware] = useState<Hardware | null>(null);
+  const [tab, setTab] = useState<Tab>("engines");
+  const [version, setVersion] = useState("");
   // Bumped when a key is saved, deleted or tested: the pickers and the ledger are read again.
   const [keysVersion, setKeysVersion] = useState(0);
-  const [modelWork, setModelWork] = useState<{ busy?: string; note?: string; bad?: boolean }>({});
+  const [modelWork, setModelWork] = useState<{
+    busy?: string;
+    note?: string;
+    bad?: boolean;
+  }>({});
   const installedAny = models.models?.files.some((f) => f.installed) ?? false;
   const modelAction = (busy: string, work: () => Promise<string>) => {
     setModelWork({ busy });
@@ -19,21 +82,42 @@ export default function SettingsScreen({ settings, models, onChange }: { setting
   };
   const verify = () =>
     modelAction("Checking the files…", () =>
-      commands.verifyModels().then((bad) => (bad.length ? `Damaged and deleted: ${bad.join(", ")}. Download again to replace ${bad.length === 1 ? "it" : "them"}.` : "Every installed file is intact.")),
+      commands
+        .verifyModels()
+        .then((bad) =>
+          bad.length
+            ? `Damaged and deleted: ${bad.join(", ")}. Download again to replace ${bad.length === 1 ? "it" : "them"}.`
+            : "Every installed file is intact.",
+        ),
     );
   const remove = () => {
-    if (window.confirm("Delete the downloaded model files of this profile? Indexes are kept. Search stops working until the files are downloaded again."))
-      modelAction("Deleting…", () => commands.deleteModels().then(() => "The model files were deleted."));
+    if (
+      window.confirm(
+        "Delete the downloaded model files of this profile? Indexes are kept. Search stops working until the files are downloaded again.",
+      )
+    )
+      modelAction("Deleting…", () =>
+        commands.deleteModels().then(() => "The model files were deleted."),
+      );
   };
   useEffect(() => {
     commands.hardwareInfo().then(setHardware);
+    getVersion()
+      .then(setVersion)
+      .catch(() => {});
     // The model files may have changed on disk since the app started.
     models.refresh();
   }, [models.refresh]);
 
   const option = (value: GraphicsUse, label: string, detail: string) => (
     <label className="flex cursor-pointer items-start gap-3 rounded-md border border-line p-3 has-checked:border-accent">
-      <input type="radio" name="graphics" className="mt-1 accent-accent" checked={settings.graphics_use === value} onChange={() => onChange({ ...settings, graphics_use: value })} />
+      <input
+        type="radio"
+        name="graphics"
+        className="mt-1 accent-accent"
+        checked={settings.graphics_use === value}
+        onChange={() => onChange({ ...settings, graphics_use: value })}
+      />
       <span>
         <span className="font-semibold">{label}</span>
         <span className="block text-soft">{detail}</span>
@@ -44,24 +128,39 @@ export default function SettingsScreen({ settings, models, onChange }: { setting
   const m = models.models;
   const profile = (value: Profile, label: string, detail: string) => (
     <label className="flex cursor-pointer items-start gap-3 rounded-md border border-line p-3 has-checked:border-accent">
-      <input type="radio" name="profile" className="mt-1 accent-accent" checked={m?.profile === value} onChange={() => onChange({ ...settings, profile: value })} />
+      <input
+        type="radio"
+        name="profile"
+        className="mt-1 accent-accent"
+        checked={m?.profile === value}
+        onChange={() => onChange({ ...settings, profile: value })}
+      />
       <span>
         <span className="font-semibold">
           {label}
-          {m?.proposed === value && <span className="ml-2 font-normal text-soft">suggested for this PC</span>}
+          {m?.proposed === value && (
+            <span className="ml-2 font-normal text-soft">
+              suggested for this PC
+            </span>
+          )}
         </span>
         <span className="block text-soft">{detail}</span>
       </span>
     </label>
   );
-  const modelState = (x: { state: string; device: string | null; self_test: boolean | null; note: string | null }) =>
+  const modelState = (x: {
+    state: string;
+    device: string | null;
+    self_test: boolean | null;
+    note: string | null;
+  }) =>
     x.state === "ready"
       ? `ready on the ${x.device === "gpu" ? "graphics card" : "processor"}${x.self_test ? ", check passed" : ""}${x.note ? ` (${x.note})` : ""}`
       : x.state === "failed"
         ? `failed: ${x.note ?? ""}`
         : x.state === "loading"
           ? "loading…"
-          : "installed, loads when first used";
+          : "downloaded";
 
   const card = hardware?.cards[0];
   const autoDetail = !hardware
@@ -73,108 +172,276 @@ export default function SettingsScreen({ settings, models, onChange }: { setting
         : `The graphics card cannot be used here, so the processor is used.`;
 
   return (
-    <div className="h-full overflow-y-auto">
-      <div className="mx-auto flex max-w-3xl flex-col gap-4 p-6">
-        <h1 className="text-xl font-semibold">Settings</h1>
-        <EnginesSection settings={settings} onChange={onChange} keysVersion={keysVersion} />
-        <KeysSection onChanged={() => setKeysVersion((v) => v + 1)} />
-        <section className="rounded-lg border border-line bg-panel p-4">
-          <h2 className="text-base font-semibold">Processor</h2>
-          <p className="mb-3 text-soft">Where the models run. With Auto, a model that fails its check on the graphics card runs on the processor instead.</p>
-          <h3 className="mb-2 font-semibold">Graphics use</h3>
-          <div className="flex flex-col gap-2">
-            {option("auto", "Auto", autoDetail)}
-            {option("off", "Off", "Everything runs on the processor. Slower, and works on every PC.")}
-          </div>
-          {hardware && (
-            <dl className="selectable mt-4 grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 text-soft">
-              <dt>Graphics card</dt>
-              <dd className="text-ink">{hardware.cards.length ? hardware.cards.map((c) => `${c.name} (${(c.dedicated_mb / 1024).toFixed(1)} GB)`).join(", ") : "none found"}</dd>
-              <dt>{hardware.gpu_provider_name}</dt>
-              <dd className="text-ink">{hardware.gpu_provider == null ? "not checked" : hardware.gpu_provider ? "available" : "not available"}</dd>
-              <dt>Processor threads</dt>
-              <dd className="text-ink">{hardware.cpu_threads}</dd>
-            </dl>
-          )}
-          {hardware?.note && <p className="selectable mt-3 text-warn">{hardware.note}</p>}
-          <label className="mt-4 flex items-center gap-3">
-            <span className="font-semibold">Processor threads per model</span>
-            <select
-              className="rounded-md border border-line bg-panel px-2 py-1"
-              value={settings.cpu_threads}
-              onChange={(e) => onChange({ ...settings, cpu_threads: Number(e.target.value) })}
-            >
-              <option value={0}>All ({hardware?.cpu_threads ?? "…"})</option>
-              {Array.from({ length: hardware?.cpu_threads ?? 0 }, (_, i) => i + 1).map((n) => (
-                <option key={n} value={n}>
-                  {n}
-                </option>
-              ))}
-            </select>
-            <span className="text-soft">Fewer leaves the PC freer for other work while a folder is indexed. Applies to models loaded from now on.</span>
-          </label>
-        </section>
-        <section className="rounded-lg border border-line bg-panel p-4">
-          <h2 className="text-base font-semibold">Models on this PC</h2>
-          <p className="mb-3 text-soft">Downloaded once, then used with no internet. A folder is indexed with one profile; after a change of profile, folders are indexed again at their next scan.</p>
-          <div className="flex flex-col gap-2">
-            {profile("standard", "Standard", "The better one, most of all for Bengali. Needs a graphics card with 3 GB or more.")}
-            {profile("light", "Light", "Smaller downloads and usable without a graphics card. Bengali queries are weaker.")}
-          </div>
-          {m && (
-            <table className="selectable mt-4 w-full text-left">
-              <tbody>
-                {m.files.map((f, i) => {
-                  const model = m.models.find((x) => x.name === f.label);
-                  return (
-                    <tr key={i} className="border-t border-line">
-                      <td className="py-1.5 pr-4">{f.label}</td>
-                      <td className="py-1.5 pr-4 text-soft">{bytes(f.bytes)}</td>
-                      <td className={`py-1.5 ${model?.state === "failed" ? "text-bad" : "text-soft"}`}>
-                        {!f.installed ? "not downloaded" : model ? modelState(model) : "installed"}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          )}
-          <div className="mt-3">
-            <ModelDownload state={models} compact />
-          </div>
-          <div className="mt-3 flex items-center gap-2">
-            <button onClick={verify} disabled={!installedAny || !!modelWork.busy} className="rounded-md border border-line px-3 py-1.5 hover:bg-ink/5 disabled:opacity-40">
-              Verify files
-            </button>
-            <button onClick={remove} disabled={!installedAny || !!modelWork.busy} className="rounded-md border border-line px-3 py-1.5 hover:bg-ink/5 disabled:opacity-40">
-              Delete files
-            </button>
-            <span className={`selectable ${modelWork.bad ? "text-bad" : "text-soft"}`}>{modelWork.busy ?? modelWork.note}</span>
-          </div>
-          <label className="mt-4 flex items-center gap-3">
-            <span className="font-semibold">Objects kept per picture</span>
-            <input
-              type="number"
-              min={1}
-              max={16}
-              value={settings.max_objects}
-              onChange={(e) => onChange({ ...settings, max_objects: Math.min(16, Math.max(1, Number(e.target.value) || 8)) })}
-              className="w-20 rounded-md border border-line bg-panel px-2 py-1"
+    <div className="flex h-full">
+      <nav
+        aria-label="Settings"
+        className="flex w-52 shrink-0 flex-col gap-1 overflow-y-auto border-r border-line p-4"
+      >
+        <h1 className="mb-2 px-3 text-xl font-semibold">Settings</h1>
+        {TABS.map(([name, label]) => (
+          <button
+            key={name}
+            onClick={() => setTab(name)}
+            aria-current={tab === name ? "page" : undefined}
+            className={`rounded-md border-l-4 px-3 py-2 text-left ${tab === name ? "border-accent bg-accent/10 font-semibold" : "border-transparent text-soft hover:bg-ink/5"}`}
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
+      <div className="min-w-0 flex-1 overflow-y-auto">
+        <div className="mx-auto flex max-w-3xl flex-col gap-4 p-6">
+          {tab === "engines" && (
+            <EnginesSection
+              settings={settings}
+              onChange={onChange}
+              keysVersion={keysVersion}
             />
-            <span className="text-soft">More finds smaller things and makes the index larger. Applies to pictures indexed from now on.</span>
-          </label>
-        </section>
-        <SpendingSection settings={settings} onChange={onChange} version={keysVersion} />
-        <section className="rounded-lg border border-line bg-panel p-4">
-          <h2 className="text-base font-semibold">Privacy</h2>
-          <label className="mt-2 flex cursor-pointer items-start gap-3">
-            <input type="checkbox" className="mt-1 accent-accent" checked={settings.store_gps} onChange={(e) => onChange({ ...settings, store_gps: e.target.checked })} />
-            <span>
-              <span className="font-semibold">Keep where a picture was taken</span>
-              <span className="block text-soft">The coordinates from the picture file are kept in the index on this PC. Off: only the name of the place is kept. Applies to pictures indexed from now on.</span>
-            </span>
-          </label>
-        </section>
+          )}
+          {tab === "keys" && (
+            <KeysSection onChanged={() => setKeysVersion((v) => v + 1)} />
+          )}
+          {tab === "spending" && (
+            <SpendingSection
+              settings={settings}
+              onChange={onChange}
+              version={keysVersion}
+            />
+          )}
+          {tab === "models" && (
+            <section className="rounded-lg border border-line bg-panel p-4">
+              <h2 className="text-base font-semibold">Models on this PC</h2>
+              <p className="mb-3 text-soft">
+                Downloaded once, then used with no internet. A folder is indexed
+                with one profile; after a change of profile, folders are indexed
+                again at their next scan.
+              </p>
+              <div className="flex flex-col gap-2">
+                {profile(
+                  "standard",
+                  "Standard",
+                  "The better one, most of all for Bengali. Needs a graphics card with 3 GB or more.",
+                )}
+                {profile(
+                  "light",
+                  "Light",
+                  "Smaller downloads and usable without a graphics card. Bengali queries are weaker.",
+                )}
+              </div>
+              {m && (
+                <div className="selectable mt-4 flex flex-col gap-2">
+                  {m.files.map((f, i) => {
+                    const model = m.models.find((x) => x.name === f.label);
+                    const failed = model?.state === "failed";
+                    return (
+                      <div
+                        key={i}
+                        className="flex items-center gap-4 rounded-md border border-line p-3"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="font-semibold">{f.label}</div>
+                          <div className="text-soft">
+                            {bytes(f.bytes)} ·{" "}
+                            {
+                              MODEL_NOTES.find(([key]) =>
+                                f.label.includes(key),
+                              )?.[1]
+                            }
+                          </div>
+                        </div>
+                        <div
+                          className={`max-w-64 text-right ${failed ? "text-bad" : f.installed ? "text-accent" : "text-soft"}`}
+                        >
+                          {!f.installed
+                            ? "not downloaded"
+                            : model
+                              ? modelState(model)
+                              : "downloaded"}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              <div className="mt-3">
+                <ModelDownload state={models} compact />
+              </div>
+              <div className="mt-3 flex items-center gap-2">
+                <button
+                  onClick={verify}
+                  disabled={!installedAny || !!modelWork.busy}
+                  className="rounded-md border border-line px-3 py-1.5 hover:bg-ink/5 disabled:opacity-40"
+                >
+                  Verify files
+                </button>
+                <button
+                  onClick={remove}
+                  disabled={!installedAny || !!modelWork.busy}
+                  className="rounded-md border border-line px-3 py-1.5 hover:bg-ink/5 disabled:opacity-40"
+                >
+                  Delete files
+                </button>
+                <span
+                  className={`selectable ${modelWork.bad ? "text-bad" : "text-soft"}`}
+                >
+                  {modelWork.busy ?? modelWork.note}
+                </span>
+              </div>
+              <label className="mt-4 flex items-center gap-3">
+                <span className="font-semibold">Objects kept per picture</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={16}
+                  value={settings.max_objects}
+                  onChange={(e) =>
+                    onChange({
+                      ...settings,
+                      max_objects: Math.min(
+                        16,
+                        Math.max(1, Number(e.target.value) || 8),
+                      ),
+                    })
+                  }
+                  className="w-20 rounded-md border border-line bg-panel px-2 py-1"
+                />
+                <span className="text-soft">
+                  More finds smaller things and makes the index larger. Applies
+                  to pictures indexed from now on.
+                </span>
+              </label>
+            </section>
+          )}
+          {tab === "processor" && (
+            <section className="rounded-lg border border-line bg-panel p-4">
+              <h2 className="text-base font-semibold">Processor</h2>
+              <p className="mb-3 text-soft">
+                Where the models run. With Auto, a model that fails its check on
+                the graphics card runs on the processor instead.
+              </p>
+              <h3 className="mb-2 font-semibold">Graphics use</h3>
+              <div className="flex flex-col gap-2">
+                {option("auto", "Auto", autoDetail)}
+                {option(
+                  "off",
+                  "Off",
+                  "Everything runs on the processor. Slower, and works on every PC.",
+                )}
+              </div>
+              {hardware && (
+                <dl className="selectable mt-4 grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 text-soft">
+                  <dt>Graphics card</dt>
+                  <dd className="text-ink">
+                    {hardware.cards.length
+                      ? hardware.cards
+                          .map(
+                            (c) =>
+                              `${c.name} (${(c.dedicated_mb / 1024).toFixed(1)} GB)`,
+                          )
+                          .join(", ")
+                      : "none found"}
+                  </dd>
+                  <dt>{hardware.gpu_provider_name}</dt>
+                  <dd className="text-ink">
+                    {hardware.gpu_provider == null
+                      ? "not checked"
+                      : hardware.gpu_provider
+                        ? "available"
+                        : "not available"}
+                  </dd>
+                  <dt>Processor threads</dt>
+                  <dd className="text-ink">{hardware.cpu_threads}</dd>
+                </dl>
+              )}
+              {hardware?.note && (
+                <p className="selectable mt-3 text-warn">{hardware.note}</p>
+              )}
+              <label className="mt-4 flex items-center gap-3">
+                <span className="font-semibold">
+                  Processor threads per model
+                </span>
+                <select
+                  className="rounded-md border border-line bg-panel px-2 py-1"
+                  value={settings.cpu_threads}
+                  onChange={(e) =>
+                    onChange({
+                      ...settings,
+                      cpu_threads: Number(e.target.value),
+                    })
+                  }
+                >
+                  <option value={0}>
+                    All ({hardware?.cpu_threads ?? "…"})
+                  </option>
+                  {Array.from(
+                    { length: hardware?.cpu_threads ?? 0 },
+                    (_, i) => i + 1,
+                  ).map((n) => (
+                    <option key={n} value={n}>
+                      {n}
+                    </option>
+                  ))}
+                </select>
+                <span className="text-soft">
+                  Fewer leaves the PC freer for other work while a folder is
+                  indexed. Applies to models loaded from now on.
+                </span>
+              </label>
+            </section>
+          )}
+          {tab === "privacy" && (
+            <section className="rounded-lg border border-line bg-panel p-4">
+              <h2 className="text-base font-semibold">Privacy</h2>
+              <label className="mt-2 flex cursor-pointer items-start gap-3">
+                <input
+                  type="checkbox"
+                  className="mt-1 accent-accent"
+                  checked={settings.store_gps}
+                  onChange={(e) =>
+                    onChange({ ...settings, store_gps: e.target.checked })
+                  }
+                />
+                <span>
+                  <span className="font-semibold">
+                    Keep where a picture was taken
+                  </span>
+                  <span className="block text-soft">
+                    The coordinates from the picture file are kept in the index
+                    on this PC. Off: only the name of the place is kept. Applies
+                    to pictures indexed from now on.
+                  </span>
+                </span>
+              </label>
+            </section>
+          )}
+          {tab === "about" && (
+            <section className="rounded-lg border border-line bg-panel p-4">
+              <h2 className="text-base font-semibold">About</h2>
+              <p className="mt-2 text-lg">
+                স্মৃতি <span className="font-semibold">Smriti</span>{" "}
+                <span className="text-soft">
+                  {version && `version ${version}`}
+                </span>
+              </p>
+              <p className="mt-2 text-soft">
+                Searches the pictures in a folder by what they show, in English
+                or Bengali, and by another picture. The models run on this PC;
+                pictures and queries stay on it unless an API is chosen under
+                Engines.
+              </p>
+              <p className="mt-3">
+                Free software by{" "}
+                <button
+                  onClick={() => commands.openKorpustech()}
+                  className="font-semibold text-accent hover:underline"
+                >
+                  KorpusTech
+                </button>
+                .
+              </p>
+            </section>
+          )}
+        </div>
       </div>
     </div>
   );
