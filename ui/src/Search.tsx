@@ -33,6 +33,7 @@ export default function Search({ folders, models, visible, versions }: Props) {
   const [results, setResults] = useState<Record<Mode, Response | null>>({ text: null, image: null });
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [openKey, setOpenKey] = useState<string | null>(null);
   const latest = useRef(0);
 
   const available = folders.filter((f) => !f.missing);
@@ -105,6 +106,7 @@ export default function Search({ folders, models, visible, versions }: Props) {
 
   const ready = mode === "text" ? models.models?.text_ready : models.models?.image_ready || models.models?.text_ready;
   const response = results[mode];
+  const opened = response?.hits.find((h) => `${h.folder_id}:${h.asset_id}` === openKey) ?? null;
   const modeButton = (m: Mode, label: string) => (
     <button onClick={() => setMode(m)} aria-pressed={mode === m} className={`rounded-md px-3 py-1.5 ${mode === m ? "bg-accent font-semibold text-accent-ink" : "text-soft hover:bg-ink/5"}`}>
       {label}
@@ -171,12 +173,13 @@ export default function Search({ folders, models, visible, versions }: Props) {
           {ready && response && (
             <div className="grid gap-3 p-4" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${TILE}px, 1fr))` }}>
               {response.hits.map((h) => (
-                <Result key={`${h.folder_id}:${h.asset_id}`} hit={h} mode={mode} folder={folders.length > 1 ? folders.find((f) => f.id === h.folder_id)?.display_name : undefined} onSimilar={() => choose({ folder_id: h.folder_id, asset_id: h.asset_id })} />
+                <Result key={`${h.folder_id}:${h.asset_id}`} hit={h} mode={mode} open={opened === h} onOpen={() => setOpenKey(opened === h ? null : `${h.folder_id}:${h.asset_id}`)} folder={folders.length > 1 ? folders.find((f) => f.id === h.folder_id)?.display_name : undefined} onSimilar={() => choose({ folder_id: h.folder_id, asset_id: h.asset_id })} />
               ))}
             </div>
           )}
           {ready && response && response.hits.length === 0 && !response.coverage.every((c) => c.excluded) && <p className="p-8 text-center text-soft">Nothing was found.</p>}
         </div>
+        {opened && <Detail hit={opened} folder={folders.find((f) => f.id === opened.folder_id)?.display_name} onClose={() => setOpenKey(null)} />}
       </div>
     </div>
   );
@@ -218,6 +221,7 @@ function Notes({ response, folders, mode, busy }: { response: Response; folders:
   for (const c of response.coverage) {
     if (c.excluded) notes.push({ text: `${name(c.folder_id)}: ${c.excluded}`, warn: true });
     else if (c.embedded < c.total) notes.push({ text: `${name(c.folder_id)}: ${count(c.embedded)} of ${count(c.total)} pictures are searchable so far. Scan the folder to index the rest.`, warn: false });
+    else if (mode === "text" && c.described > 0 && c.described < c.total) notes.push({ text: `${name(c.folder_id)}: ${count(c.described)} of ${count(c.total)} pictures are described so far; the others are found by what they show, not by words printed in them.`, warn: false });
     else if (mode === "image" && c.with_objects < c.total) notes.push({ text: `${name(c.folder_id)}: objects are recorded for ${count(c.with_objects)} of ${count(c.total)} pictures; the others are matched as whole scenes only.`, warn: false });
   }
   return (
@@ -235,9 +239,82 @@ function Notes({ response, folders, mode, busy }: { response: Response; folders:
   );
 }
 
-const listName: Record<string, string> = { words: "the words", object: "same object or place", scene: "same kind of scene" };
+const listName: Record<string, string> = { words: "what the picture shows", caption: "its description", keywords: "words in its description or text", object: "same object or place", scene: "same kind of scene" };
 
-function Result({ hit, mode, folder, onSimilar }: { hit: Hit; mode: Mode; folder: string | undefined; onSimilar: () => void }) {
+/** A passage from the keyword index: the matched words arrive between two control characters. */
+function Snippet({ text }: { text: string }) {
+  return (
+    <>
+      {text.split("\u0002").map((part, i) => {
+        if (i === 0) return part;
+        const [hit, rest] = part.split("\u0003");
+        return (
+          <span key={i}>
+            <mark className="rounded-sm bg-accent/25 px-0.5 text-ink">{hit}</mark>
+            {rest}
+          </span>
+        );
+      })}
+    </>
+  );
+}
+
+const modelName = (m: string) => (m.startsWith("local/") ? "Florence-2 and the text reader, on this PC" : m.replace("/", ": "));
+
+/** One result in full: its description, the text read in it, and why it was found. */
+function Detail({ hit, folder, onClose }: { hit: Hit; folder: string | undefined; onClose: () => void }) {
+  const name = hit.rel_path.slice(hit.rel_path.lastIndexOf("/") + 1);
+  return (
+    <aside className="flex w-80 shrink-0 flex-col gap-3 overflow-y-auto border-l border-line p-4">
+      <div className="flex items-start gap-2">
+        <h2 className="selectable min-w-0 flex-1 break-words font-semibold">{name}</h2>
+        <button onClick={onClose} aria-label="Close" className="rounded px-2 text-soft hover:bg-ink/5">
+          ✕
+        </button>
+      </div>
+      <img src={convertFileSrc(hit.thumb)} alt={name} draggable={false} className="max-h-64 self-center rounded" />
+      <p className="selectable break-words text-soft">
+        {[folder, hit.rel_path, `${hit.width} × ${hit.height}`, day(hit.taken_at), hit.place].filter(Boolean).join(" · ")}
+      </p>
+      {hit.caption ? (
+        <div>
+          <h3 className="font-semibold">Description</h3>
+          <p className="selectable">{hit.caption}</p>
+        </div>
+      ) : (
+        <p className="text-soft">This picture is not described yet.</p>
+      )}
+      {hit.text && (
+        <div>
+          <h3 className="font-semibold">Text in the picture</h3>
+          <p className="selectable whitespace-pre-wrap break-words">{hit.text}</p>
+        </div>
+      )}
+      {hit.text_model && <p className="text-soft">Written by {modelName(hit.text_model)}.</p>}
+      <div>
+        <h3 className="font-semibold">Why it was found</h3>
+        <ul className="text-soft">
+          {hit.why.map((r) => (
+            <li key={r.list} className="mt-1">
+              {listName[r.list] ?? r.list}: place {r.rank}
+              {r.object ? ` (${r.object})` : ""}
+              {r.snippet && (
+                <span className="selectable block break-words text-ink">
+                  <Snippet text={r.snippet} />
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      </div>
+      <button onClick={() => commands.revealInExplorer(hit.folder_id, hit.rel_path)} className="rounded-md border border-line px-3 py-1.5 hover:bg-ink/5">
+        Show the file
+      </button>
+    </aside>
+  );
+}
+
+function Result({ hit, mode, folder, open, onOpen, onSimilar }: { hit: Hit; mode: Mode; folder: string | undefined; open: boolean; onOpen: () => void; onSimilar: () => void }) {
   const name = hit.rel_path.slice(hit.rel_path.lastIndexOf("/") + 1);
   // The whole picture is shown, not a square cut, so the object's box lands where it belongs.
   const scale = 1 / Math.max(hit.width, hit.height, 1);
@@ -251,13 +328,15 @@ function Result({ hit, mode, folder, onSimilar }: { hit: Hit; mode: Mode; folder
         ? `matches most at the ${hit.object}`
         : ""
       : hit.why.map((r) => (r.list === "object" ? `same object #${r.rank}` : `same scene #${r.rank}`)).join(" · ");
+  const snippet = mode === "text" ? hit.why.find((r) => r.snippet)?.snippet : undefined;
   const caption = [folder, day(hit.taken_at), hit.place].filter(Boolean).join(" · ");
   return (
     <figure className="group m-0 min-w-0">
       <div
+        onClick={onOpen}
         onDoubleClick={() => commands.revealInExplorer(hit.folder_id, hit.rel_path)}
-        title={`${hit.rel_path}\n${hit.width} × ${hit.height}\n${why.join("\n")}${hit.also.length ? `\nAlso at: ${hit.also.join(", ")}` : ""}\nDouble-click to show the file`}
-        className="relative flex aspect-square items-center justify-center overflow-hidden rounded bg-ink/5"
+        title={`${hit.rel_path}\n${hit.width} × ${hit.height}${hit.caption ? `\n${hit.caption}` : ""}\n${why.join("\n")}${hit.also.length ? `\nAlso at: ${hit.also.join(", ")}` : ""}\nClick for details, double-click to show the file`}
+        className={`relative flex aspect-square cursor-pointer items-center justify-center overflow-hidden rounded bg-ink/5 ${open ? "outline outline-2 outline-accent" : ""}`}
       >
         <div className="relative" style={{ width: w, height: h }}>
           <img src={convertFileSrc(hit.thumb)} alt={name} loading="lazy" decoding="async" draggable={false} className="h-full w-full" />
@@ -268,7 +347,12 @@ function Result({ hit, mode, folder, onSimilar }: { hit: Hit; mode: Mode; folder
             />
           )}
         </div>
-        <button onClick={onSimilar} className="absolute bottom-1 right-1 rounded bg-black/70 px-2 py-1 text-xs text-white opacity-0 focus-visible:opacity-100 group-hover:opacity-100">
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            onSimilar();
+          }}
+          className="absolute bottom-1 right-1 rounded bg-black/70 px-2 py-1 text-xs text-white opacity-0 focus-visible:opacity-100 group-hover:opacity-100">
           Find similar
         </button>
       </div>
@@ -276,6 +360,11 @@ function Result({ hit, mode, folder, onSimilar }: { hit: Hit; mode: Mode; folder
         <span className="block truncate">{name}</span>
         {caption && <span className="block truncate">{caption}</span>}
         {reason && <span className="block truncate text-accent">{reason}</span>}
+        {snippet && (
+          <span className="block truncate" title={snippet.replace(/[\u0002\u0003]/g, "")}>
+            <Snippet text={snippet} />
+          </span>
+        )}
       </figcaption>
     </figure>
   );

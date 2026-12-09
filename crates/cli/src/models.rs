@@ -63,6 +63,39 @@ pub fn download(profile: Profile) -> Result<()> {
     Ok(())
 }
 
+/// What the text side makes of single pictures: the lines the reader finds with their
+/// certainty, then the caption and the text as an indexing run would store them.
+pub fn describe(profile: Profile, use_gpu: bool, files: &[String]) -> Result<()> {
+    let engine = engine(profile, use_gpu)?;
+    let describer = smriti_pipeline::LocalDescriber::new(&engine, Priority::Search);
+    for file in files {
+        let path = Path::new(file);
+        let kind = smriti_core::FileKind::of(path.extension().and_then(|e| e.to_str()).unwrap_or(""));
+        let img = smriti_pipeline::decode::upright(&std::fs::read(path)?, path, kind).map_err(|_| anyhow::anyhow!("{file} could not be opened"))?;
+        println!("{file}");
+        let t = Instant::now();
+        let lines = engine.read_text(Priority::Search, std::sync::Arc::new(img.clone()))?;
+        println!("  reader: {} lines in {:.0} ms", lines.len(), t.elapsed().as_secs_f64() * 1e3);
+        for l in &lines {
+            println!("    {:.2}  {}", l.confidence, l.text);
+        }
+        let t = Instant::now();
+        let d = smriti_core::roles::Describer::describe(&describer, &img).map_err(|e| anyhow::anyhow!("{e}"))?;
+        println!("  described in {:.0} ms by {}/{}", t.elapsed().as_secs_f64() * 1e3, d.provenance.engine, d.provenance.model);
+        println!("  caption: {}", d.caption);
+        println!("  text: {}", d.text.replace('\n', " | "));
+        let t = Instant::now();
+        let v = engine.embed_caption(Priority::Search, &d.caption)?;
+        println!("  caption vector: {} numbers in {:.0} ms", v.len(), t.elapsed().as_secs_f64() * 1e3);
+    }
+    for m in engine.status() {
+        if let Some(device) = m.device {
+            println!("{}: {device}{}", m.name, m.note.map(|n| format!(" ({n})")).unwrap_or_default());
+        }
+    }
+    Ok(())
+}
+
 /// Load every model, which runs its self-test, and time it on the fixed test input.
 /// With `write`, store the processor's answers as the references in `out`.
 pub fn self_test(profile: Profile, use_gpu: bool, write: Option<&Path>) -> Result<()> {
@@ -93,12 +126,15 @@ pub fn self_test(profile: Profile, use_gpu: bool, write: Option<&Path>) -> Resul
                     Kind::Inst => drop(engine.embed_instance(Priority::Search, prep::test_picture(prep::INST_SIZE))?),
                     Kind::Detector => drop(engine.detect(Priority::Search, prep::test_picture(prep::DETECTOR_SIZE))?),
                     Kind::SemText => drop(engine.embed_text("a dog running on a beach")?),
+                    Kind::Describer => drop(engine.describe(Priority::Search, prep::test_picture(768), false)?),
+                    Kind::Reader => drop(engine.read_text(Priority::Search, std::sync::Arc::new(image::RgbImage::from_raw(512, 512, prep::test_picture(512)).context("test picture")?))?),
+                    Kind::CapText => drop(engine.embed_caption(Priority::Search, "a dog running on a beach")?),
                 }
             }
             Ok(t.elapsed().as_secs_f64() * 1e3 / n as f64)
         };
         let status = engine.status().into_iter().find(|m| m.name == kind.label()).context("status")?;
-        match loaded.and_then(|_| run(1)).and_then(|_| run(10)) {
+        match loaded.and_then(|_| run(1)).and_then(|_| run(if kind == Kind::Describer { 3 } else { 10 })) {
             Ok(ms) => println!(
                 "{:<30} {:<4} self-test {:<8} load {load:>5.1} s  {ms:>7.1} ms a run{}",
                 kind.label(),

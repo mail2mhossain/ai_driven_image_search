@@ -7,7 +7,7 @@ pub const SEM_SIZE: u32 = 256;
 pub const INST_SIZE: u32 = 224;
 pub const DETECTOR_SIZE: u32 = 512;
 
-fn resize(src: &RgbImage, w: u32, h: u32, filter: fr::FilterType) -> RgbImage {
+pub(crate) fn resize(src: &RgbImage, w: u32, h: u32, filter: fr::FilterType) -> RgbImage {
     if (w, h) == (src.width(), src.height()) {
         return src.clone();
     }
@@ -20,6 +20,12 @@ fn resize(src: &RgbImage, w: u32, h: u32, filter: fr::FilterType) -> RgbImage {
 /// SigLIP 2: the whole picture squeezed to 256 x 256, no crop.
 pub fn sem(img: &RgbImage) -> Vec<u8> {
     resize(img, SEM_SIZE, SEM_SIZE, fr::FilterType::Bilinear).into_raw()
+}
+
+/// Florence-2: the whole picture squeezed to 768 x 768.
+pub fn florence(img: &RgbImage) -> Vec<u8> {
+    let size = crate::text_models::FLORENCE_SIZE;
+    resize(img, size, size, fr::FilterType::CatmullRom).into_raw()
 }
 
 /// The detector: the whole picture squeezed to 512 x 512.

@@ -2,6 +2,7 @@
 # Every file is pinned to a repository commit and checked by SHA-256 after download.
 # precision and runs_on are the combinations Phase 0 found correct (docs/PHASE0_RESULTS.md).
 # A file with an `id` is one the app loads; the app reads this manifest at build time.
+# `optional = true`: used when it is in the models folder, and not downloaded.
 # The order of the files is the order they are downloaded in.
 
 [[file]]
@@ -93,6 +94,7 @@ repo = "onnx-community/Florence-2-base"
 revision = "d59e079711c57174f29265539fb4cc9f0f335916"
 path = "onnx/vision_encoder_fp16.onnx"
 local = "florence2-base/onnx/vision_encoder_fp16.onnx"
+id = "cap-vision"
 size = 183972269
 sha256 = "d501af2988bc947b085a35df9dd2d623eb2d62ea1e31a8e60ec65b97a624e54e"
 precision = "fp16"
@@ -105,6 +107,7 @@ repo = "onnx-community/Florence-2-base"
 revision = "d59e079711c57174f29265539fb4cc9f0f335916"
 path = "onnx/embed_tokens_fp16.onnx"
 local = "florence2-base/onnx/embed_tokens_fp16.onnx"
+id = "cap-embed"
 size = 78780353
 sha256 = "eed0b956736e10822e2ac5d7e6cad8856b583c7163a4b075fb9a892b69d72c16"
 precision = "fp16"
@@ -117,6 +120,7 @@ repo = "onnx-community/Florence-2-base"
 revision = "d59e079711c57174f29265539fb4cc9f0f335916"
 path = "onnx/encoder_model_fp16.onnx"
 local = "florence2-base/onnx/encoder_model_fp16.onnx"
+id = "cap-encoder"
 size = 86747414
 sha256 = "ef4ea18ac2a7e3c06268b57fcda9e36266032dd841b3d78171709e1de05f9e6f"
 precision = "fp16"
@@ -130,6 +134,7 @@ repo = "onnx-community/Florence-2-base"
 revision = "d59e079711c57174f29265539fb4cc9f0f335916"
 path = "onnx/decoder_model_merged.onnx"
 local = "florence2-base/onnx/decoder_model_merged.onnx"
+id = "cap-decoder"
 size = 388421910
 sha256 = "6d6e1266d7f94f5d4ec9cc07d9c1f7b3e47049c9b0de7bbe82a91e62dfd152af"
 precision = "fp32"
@@ -143,6 +148,7 @@ repo = "onnx-community/Florence-2-base"
 revision = "d59e079711c57174f29265539fb4cc9f0f335916"
 path = "onnx/decoder_model_merged_quantized.onnx"
 local = "florence2-base/onnx/decoder_model_merged_quantized.onnx"
+id = "cap-decoder"
 size = 98177854
 sha256 = "7ffecf4dd98784308878fd52a7f95ed64f5ed025b4785f6f105450be8fe2be04"
 precision = "int8"
@@ -156,11 +162,34 @@ repo = "Xenova/bge-m3"
 revision = "4de13258303883538bd53b696b452bf8099f0858"
 path = "onnx/model_fp16.onnx"
 local = "bge-m3/onnx/model_fp16.onnx"
+id = "cap-text"
 size = 1133992936
 sha256 = "4f1a646a3d4f39985589e9991a717044ede8278617fe55e3d246838bc05055e9"
 precision = "fp16"
 runs_on = "cpu"
 note = "correct on DirectML too"
+
+[[file]]
+role = "describer, tokenizer"
+profile = "both"
+repo = "onnx-community/Florence-2-base"
+revision = "d59e079711c57174f29265539fb4cc9f0f335916"
+path = "tokenizer.json"
+local = "florence2-base/tokenizer.json"
+id = "cap-tokenizer"
+size = 2297961
+sha256 = "d69dcdb2323e124ac4f800cb9863ddccea0d7bb11e16125e8df3bd60f2f8aeac"
+
+[[file]]
+role = "caption text encoder, tokenizer"
+profile = "both"
+repo = "Xenova/bge-m3"
+revision = "4de13258303883538bd53b696b452bf8099f0858"
+path = "tokenizer.json"
+local = "bge-m3/tokenizer.json"
+id = "cap-text-tokenizer"
+size = 17082821
+sha256 = "6710678b12670bc442b99edc952c4d996ae309a7020c1fa0096dd245c2faf790"
 
 [[file]]
 role = "joint encoder, tokenizer"
@@ -214,29 +243,31 @@ note = "median 36 ms per query; tokenizer.json needs its empty normaliser replac
 
 [[file]]
 role = "text detector"
-profile = "candidate"
+profile = "both"
 repo = "PaddlePaddle/PP-OCRv5_mobile_det_onnx"
 revision = "e6f4fa85f00e168c862bc462aebca69eef9b3d3d"
 path = "inference.onnx"
 local = "ocr/ppocrv5_mobile_det.onnx"
+id = "text-det"
 size = 4826518
 sha256 = "a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d"
 precision = "fp32"
-runs_on = "cpu"
-note = "about 300 ms per image on the CPU"
+runs_on = "gpu"
+note = "25 to 80 ms per image on DirectML, 60 to 160 ms on the CPU"
 
 [[file]]
 role = "bengali and latin text recogniser"
-profile = "candidate"
+profile = "both"
 repo = "itextresearch/itext-EasyOCR-bengali"
 revision = "424137a277885a86184b155d762bf61dac44e80b"
 path = "itext-EasyOCR-bengali.onnx"
 local = "ocr/easyocr_bengali.onnx"
+id = "text-rec"
 size = 215202475
 sha256 = "760515f8a5a437ac3a7cc75ac50d4f24d3df6be1a0caebf8b2c07319dee17121"
 precision = "fp32"
-runs_on = "cpu"
-note = "EasyOCR bengali_g1 (Apache 2.0); 0.3 to 0.4 s per line; character table from EasyOCR config.py"
+runs_on = "gpu"
+note = "EasyOCR bengali_g1 (Apache 2.0); on DirectML loaded per fixed width (256, 512, 1024): 25 to 94 ms per line, same text as the CPU; 0.3 to 0.4 s per line on the CPU; character table from EasyOCR config.py"
 
 [[file]]
 role = "in-app language model, vision encoder"
@@ -260,6 +291,8 @@ repo = "derived"
 revision = "cut from onnx-community/Florence-2-base d59e079711c57174f29265539fb4cc9f0f335916 onnx/decoder_model_merged.onnx by spikes/py/split_merged.py"
 path = "dec_first.onnx"
 local = "florence2-base/onnx/dec_first.onnx"
+id = "cap-dec-first"
+optional = true
 size = 388022895
 sha256 = "2074dc909891ac243f6a300b769ef6ab6e8c1c2f3205c98b79bc32cd260dfde4"
 precision = "fp32"
@@ -273,6 +306,8 @@ repo = "derived"
 revision = "cut from onnx-community/Florence-2-base d59e079711c57174f29265539fb4cc9f0f335916 onnx/decoder_model_merged.onnx by spikes/py/split_merged.py"
 path = "dec_cache.onnx"
 local = "florence2-base/onnx/dec_cache.onnx"
+id = "cap-dec-cache"
+optional = true
 size = 359656526
 sha256 = "ff12d1120cfe54c15291620ca4cd407453b7bfb6fcc64a67144663331d09d4b0"
 precision = "fp32"

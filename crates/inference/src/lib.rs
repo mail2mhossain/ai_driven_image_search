@@ -8,8 +8,10 @@ mod engine;
 pub mod manifest;
 mod models;
 pub mod prep;
+mod text_models;
 
 pub use engine::{Engine, EngineConfig, Kind, Priority};
+pub use text_models::TextLine;
 
 use anyhow::Result;
 use ort::ep::ExecutionProvider;

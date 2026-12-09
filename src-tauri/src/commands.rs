@@ -2,7 +2,9 @@
 //! A plain command runs on the main thread and would freeze the window while it reads the
 //! disk, so every command that does is marked `async` and runs on a worker thread.
 use crate::{AppState, Run};
-use smriti_core::{FileError, Folder, FolderStats, GalleryPage, HardwareInfo, Progress, RunState, Settings};
+use smriti_core::roles::{Described, Describer, EngineError, EngineResult, ErrorKind, Role};
+use smriti_core::{DescribePlan, FileError, Folder, FolderStats, GalleryPage, HardwareInfo, Progress, RunState, Settings};
+use smriti_providers::{Consent, registry};
 use smriti_pipeline::Control;
 use smriti_store::IndexDb;
 use std::path::Path;
@@ -91,10 +93,85 @@ pub fn folder_errors(state: State<AppState>, id: String) -> Answer<Vec<FileError
     with_index(&state, &id, |ix| ix.errors(200))
 }
 
+/// An API describer that stops when the run has spent the limit set in Settings.
+struct Capped {
+    inner: Box<dyn Describer>,
+    /// None: the user agreed to go over the limit for this run.
+    limit_usd: Option<f64>,
+    spent: Mutex<f64>,
+}
+
+impl Describer for Capped {
+    fn describe(&self, picture: &image::RgbImage) -> EngineResult<Described> {
+        if let Some(limit) = self.limit_usd
+            && *self.spent.lock().unwrap() >= limit
+        {
+            return Err(EngineError::new(ErrorKind::Billing, format!("This run reached the spending limit of ${limit:.2} set in Settings. The pictures described so far are kept; the next scan continues.")));
+        }
+        let d = self.inner.describe(picture)?;
+        *self.spent.lock().unwrap() += d.usage.cost_usd;
+        Ok(d)
+    }
+}
+
+/// How the next scan of a folder would describe its pictures: with which engine, how many
+/// are waiting and, for an API, the cost and whether sending was confirmed.
+#[tauri::command(async)]
+pub fn describe_plan(state: State<AppState>, id: String) -> Answer<DescribePlan> {
+    let settings = state.settings();
+    let choice = &settings.engines.describe;
+    let stats = with_index(&state, &id, |ix| ix.stats())?;
+    let pending = stats.to_describe.saturating_sub(stats.described);
+    let info = registry::engine(&choice.engine);
+    let model = registry::model(choice);
+    let local = choice.is_local();
+    let ready = if local { state.engine().is_ok_and(|e| smriti_pipeline::LocalDescriber::installed(&e)) } else { state.keys.exists(&choice.engine) };
+    Ok(DescribePlan {
+        enabled: settings.describe,
+        engine: match (info, model) {
+            (Some(e), Some(m)) if !local => format!("{}: {}", e.name, m.label),
+            (_, Some(m)) => m.label.to_owned(),
+            _ => choice.model.clone(),
+        },
+        local,
+        ready,
+        pending,
+        confirmed: local || state.store.lock().unwrap().cloud_opt_in(&id).map_err(text)?,
+        estimate_usd: model.filter(|_| !local).map_or(0.0, |m| registry::estimate(m, Role::Describe, pending)),
+        limit_usd: settings.spending_limit_usd,
+        retention: info.map(|e| e.retention.to_owned()).unwrap_or_default(),
+    })
+}
+
+/// Record that this folder's pictures may (or may no longer) be sent to an API for describing.
+#[tauri::command(async)]
+pub fn confirm_sending(state: State<AppState>, id: String, confirmed: bool) -> Answer<()> {
+    state.store.lock().unwrap().set_cloud_opt_in(&id, confirmed).map_err(text)
+}
+
+/// Forget a folder's captions and text, so the next scan writes them again with the engine
+/// chosen now. The pictures' vectors and objects are not touched.
+#[tauri::command(async)]
+pub fn redescribe_folder(state: State<AppState>, id: String) -> Answer<()> {
+    if is_running(&state, &id) {
+        return Err("This folder is being scanned. Stop the scan first.".into());
+    }
+    let dir = {
+        let store = state.store.lock().unwrap();
+        store.folder(&id).map_err(text)?;
+        store.index_dir(&id)
+    };
+    let _lock = smriti_store::WriterLock::acquire(&dir).map_err(text)?;
+    IndexDb::open(&dir).and_then(|mut ix| ix.clear_text()).map_err(text)?;
+    state.searcher.forget(&id);
+    Ok(())
+}
+
 /// Start cataloguing a folder in the background. Progress arrives on the channel about ten
 /// times a second; the last message has the state done, cancelled or failed.
+/// `over_limit`: the user saw that describing costs more than the spending limit and agreed.
 #[tauri::command(async)]
-pub fn start_indexing(app: AppHandle, state: State<AppState>, id: String, on_progress: Channel<Progress>) -> Answer<()> {
+pub fn start_indexing(app: AppHandle, state: State<AppState>, id: String, over_limit: bool, on_progress: Channel<Progress>) -> Answer<()> {
     if is_running(&state, &id) {
         return Err("This folder is already being scanned.".into());
     }
@@ -113,7 +190,7 @@ pub fn start_indexing(app: AppHandle, state: State<AppState>, id: String, on_pro
     state.runs.lock().unwrap().insert(id.clone(), Run { control: control.clone(), progress: progress.clone() });
 
     std::thread::spawn(move || {
-        let mut report = |p: &Progress| {
+        let report = |p: &Progress| {
             *progress.lock().unwrap() = p.clone();
             let _ = on_progress.send(p.clone());
         };
@@ -121,7 +198,32 @@ pub fn start_indexing(app: AppHandle, state: State<AppState>, id: String, on_pro
         // Without the model files the run catalogues only; a later run adds the vectors.
         let engine = state.engine().ok();
         let settings = state.store.lock().unwrap().settings();
-        let options = smriti_pipeline::Options { geocoder: state.geocoder(), engine: engine.as_ref(), max_objects: settings.max_objects as usize, drop_gps: !settings.store_gps };
+        // Describing: with the models on this PC, or with the chosen API once sending this
+        // folder's pictures was confirmed. Never one in place of the other.
+        let local = engine.as_ref().filter(|e| settings.describe && settings.engines.describe.is_local() && smriti_pipeline::LocalDescriber::installed(e)).map(|e| smriti_pipeline::LocalDescriber::new(e, smriti_inference::Priority::Indexing));
+        let confirmed = state.store.lock().unwrap().cloud_opt_in(&id).unwrap_or(false);
+        let mut api_problem = None;
+        let api: Option<Capped> = if settings.describe && !settings.engines.describe.is_local() && confirmed {
+            match crate::engine_commands::router(&app).describer(Consent::Folder { confirmed }) {
+                Ok(d) => d.map(|inner| Capped { inner, limit_usd: (!over_limit).then_some(settings.spending_limit_usd), spent: Mutex::new(0.0) }),
+                Err(e) => {
+                    api_problem = Some(e.message);
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let describer: Option<&dyn Describer> = local.as_ref().map(|d| d as &dyn Describer).or(api.as_ref().map(|d| d as &dyn Describer));
+        let options = smriti_pipeline::Options { geocoder: state.geocoder(), engine: engine.as_ref(), max_objects: settings.max_objects as usize, drop_gps: !settings.store_gps, describer };
+        let mut report = |p: &Progress| {
+            // The scan itself went well; say why nothing was described.
+            let mut p = p.clone();
+            if p.state == RunState::Done && p.message.is_none() {
+                p.message = api_problem.clone();
+            }
+            report(&p)
+        };
         match smriti_pipeline::index_folder(&id, Path::new(&folder.path), &index_dir, &options, &control, &mut report) {
             Ok(p) if p.state == RunState::Done => {
                 let _ = app.state::<AppState>().store.lock().unwrap().mark_indexed(&id);

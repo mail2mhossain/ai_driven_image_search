@@ -12,7 +12,7 @@ pub static INFO: EngineInfo = EngineInfo {
     name: "On this PC",
     api: false,
     models: &[
-        local("florence-2-base", "Florence-2", &[Role::Describe, Role::Ground], false, "Arrives with captions, in a later version."),
+        local("florence-2-base", "Florence-2", &[Role::Describe, Role::Ground], true, "Runs inside the app; nothing leaves this PC. Describing uses Florence-2; pointing uses the objects already found in each picture."),
         local("rules", "Rules", &[Role::Understand], true, "Dates, places and kinds of picture are picked out by fixed rules."),
         local("off", "Off", &[Role::Rerank], true, "Results stay in the order search gave them."),
     ],

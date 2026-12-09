@@ -45,7 +45,7 @@ export default function App() {
   );
 
   const scan = useCallback(
-    (id: string) => {
+    (id: string, overLimit = false) => {
       const channel = new Channel<Progress>();
       channel.onmessage = (p) => {
         setProgress((all) => ({ ...all, [id]: p }));
@@ -60,7 +60,7 @@ export default function App() {
           bump(id);
         }
       };
-      commands.startIndexing(id, channel).catch((e) => setProblem(String(e)));
+      commands.startIndexing(id, overLimit, channel).catch((e) => setProblem(String(e)));
     },
     [bump, refreshFolders, models.refresh],
   );

@@ -16,7 +16,7 @@ const LABELS: [&str; 91] = ["", "person", "bicycle", "car", "motorcycle", "airpl
 const TEXT_LENGTH: usize = 64;
 const TEST_TEXT: &str = "a dog running on a beach, সৈকতে একটি কুকুর";
 
-fn err(e: impl std::fmt::Display) -> anyhow::Error {
+pub(crate) fn err(e: impl std::fmt::Display) -> anyhow::Error {
     anyhow::anyhow!("{e}")
 }
 
@@ -27,7 +27,7 @@ pub(crate) static CPU_THREADS: std::sync::atomic::AtomicUsize = std::sync::atomi
 /// Open a model with every input dimension fixed. Phase 0: with free dimensions the graphics
 /// card is barely faster than the processor, and below the full optimisation level one
 /// model ran without error and gave a different vector.
-fn open(rt: &Runtime, path: &Path, device: Device, dims: &[(&str, i64)]) -> Result<Session> {
+pub(crate) fn open(rt: &Runtime, path: &Path, device: Device, dims: &[(&str, i64)]) -> Result<Session> {
     let mut b = Session::builder(&rt.env).map_err(err)?.with_optimization_level(GraphOptimizationLevel::Level3).map_err(err)?;
     let threads = CPU_THREADS.load(std::sync::atomic::Ordering::Relaxed);
     if threads > 0 {
@@ -49,7 +49,7 @@ fn open(rt: &Runtime, path: &Path, device: Device, dims: &[(&str, i64)]) -> Resu
     b.commit_from_file(path).map_err(|e| anyhow::anyhow!("load {}: {e}", path.display()))
 }
 
-fn floats(v: &DynValue) -> Result<(Vec<i64>, Vec<f32>)> {
+pub(crate) fn floats(v: &DynValue) -> Result<(Vec<i64>, Vec<f32>)> {
     Ok(match v.try_extract_tensor::<f32>() {
         Ok((shape, data)) => (shape.iter().copied().collect(), data.to_vec()),
         Err(_) => {
@@ -61,7 +61,7 @@ fn floats(v: &DynValue) -> Result<(Vec<i64>, Vec<f32>)> {
 
 /// Pixels as the model wants them: 0..1, normalised per channel, channel planes one after
 /// another.
-fn planes(rgb: &[u8], size: u32, mean: [f32; 3], std: [f32; 3]) -> Result<Vec<f32>> {
+pub(crate) fn planes(rgb: &[u8], size: u32, mean: [f32; 3], std: [f32; 3]) -> Result<Vec<f32>> {
     let n = (size * size) as usize;
     anyhow::ensure!(rgb.len() == n * 3, "expected a {size} x {size} picture");
     let mut out = vec![0f32; 3 * n];
@@ -214,12 +214,15 @@ impl Text {
     }
 }
 
-// At most four of these exist, for the life of the process.
+// At most seven of these exist, for the life of the process.
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum Model {
     Vision(Vision),
     Detector(Detector),
     Text(Text),
+    Florence(crate::text_models::Florence),
+    Reader(crate::text_models::Reader),
+    Caption(crate::text_models::CaptionEncoder),
 }
 
 impl Model {
@@ -229,6 +232,9 @@ impl Model {
         match self {
             Model::Vision(v) => v.embed(&prep::test_picture(v.inner.size)),
             Model::Text(t) => t.embed(TEST_TEXT),
+            Model::Florence(f) => f.signature(),
+            Model::Reader(r) => r.signature(),
+            Model::Caption(c) => c.signature(),
             Model::Detector(d) => {
                 let raw = d.raw(&prep::test_picture(prep::DETECTOR_SIZE))?;
                 // Compared by direction, so put the scores and the boxes on one scale.

@@ -1,5 +1,6 @@
 //! Pure domain types and rules. No I/O and no model code.
 pub mod fusion;
+pub mod keywords;
 pub mod roles;
 
 pub use roles::{Choice, Engines, Role};
@@ -192,6 +193,10 @@ pub struct FolderStats {
     pub with_objects: u32,
     /// Assets that can be embedded at all (decoded, not an alias).
     pub to_embed: u32,
+    /// Assets with a caption (and their text read): what the words of a caption can find.
+    pub described: u32,
+    /// Assets that can have a caption.
+    pub to_describe: u32,
     /// Files the scanner counted and did not decode, by type: "raw", "video", "heic".
     pub skipped: Vec<SkippedCount>,
     /// Bytes of the index directory.
@@ -247,6 +252,9 @@ pub struct Progress {
     /// Pictures whose objects are recorded.
     pub objects_done: u32,
     pub objects_total: u32,
+    /// Pictures with their caption and text.
+    pub text_done: u32,
+    pub text_total: u32,
 }
 
 /// What an indexing run is doing.
@@ -260,11 +268,13 @@ pub enum Stage {
     Vectors,
     /// Objects in each picture, and the vectors that search by image needs.
     Objects,
+    /// A caption for each picture and the text seen in it. The slow stage.
+    Text,
 }
 
 impl Progress {
     pub fn new(folder_id: &str) -> Progress {
-        Progress { folder_id: folder_id.to_owned(), state: RunState::Idle, scanning: false, found: 0, done: 0, unchanged: 0, linked: 0, added: 0, errors: 0, message: None, stage: Stage::Catalogue, vectors_done: 0, vectors_total: 0, objects_done: 0, objects_total: 0 }
+        Progress { folder_id: folder_id.to_owned(), state: RunState::Idle, scanning: false, found: 0, done: 0, unchanged: 0, linked: 0, added: 0, errors: 0, message: None, stage: Stage::Catalogue, vectors_done: 0, vectors_total: 0, objects_done: 0, objects_total: 0, text_done: 0, text_total: 0 }
     }
 }
 
@@ -315,13 +325,17 @@ pub struct HardwareInfo {
 /// Why a result is in the list: where it stood in one of the lists that were combined.
 #[derive(Clone, Debug, Serialize, Deserialize, Type)]
 pub struct WhyMatched {
-    /// "words" (the query text against pictures), "scene" (same kind of picture) or
-    /// "object" (the same object or place).
+    /// "words" (the query text against pictures), "caption" (the query against what the
+    /// captions say), "keywords" (the query's own words in a caption, in the text of a
+    /// picture, in a file or place name), "scene" (same kind of picture) or "object" (the
+    /// same object or place).
     pub list: String,
     pub rank: u32,
     pub score: f32,
     /// The detected object that matched, when it was not the whole picture.
     pub object: Option<String>,
+    /// For "keywords": the passage that matched, the matched words between \u{2} and \u{3}.
+    pub snippet: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Type)]
@@ -341,6 +355,10 @@ pub struct SearchHit {
     pub bbox: Option<Vec<f32>>,
     pub object: Option<String>,
     pub why: Vec<WhyMatched>,
+    /// What the describer wrote about the picture, the text read in it, and which model did.
+    pub caption: Option<String>,
+    pub text: Option<String>,
+    pub text_model: Option<String>,
 }
 
 /// How much of a folder a search could look at.
@@ -352,6 +370,8 @@ pub struct Coverage {
     pub total: u32,
     /// Pictures search by image covers fully (objects recorded).
     pub with_objects: u32,
+    /// Pictures with a caption.
+    pub described: u32,
     /// Why the folder was left out of this search, if it was.
     pub excluded: Option<String>,
 }
@@ -464,11 +484,13 @@ pub struct Settings {
     pub send_query_text: bool,
     /// Keep a picture's coordinates in the index. Off: only the place name is kept.
     pub store_gps: bool,
+    /// Write a caption for each picture and read the text in it when a folder is indexed.
+    pub describe: bool,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { graphics_use: GraphicsUse::Auto, selected_folder: None, window: None, profile: None, max_objects: MAX_OBJECTS as u32, engines: Engines::default(), spending_limit_usd: 5.0, cpu_threads: 0, send_query_text: false, store_gps: true }
+        Settings { graphics_use: GraphicsUse::Auto, selected_folder: None, window: None, profile: None, max_objects: MAX_OBJECTS as u32, engines: Engines::default(), spending_limit_usd: 5.0, cpu_threads: 0, send_query_text: false, store_gps: true, describe: true }
     }
 }
 
@@ -540,6 +562,28 @@ pub struct KeyTest {
     pub text: String,
     pub seconds: f64,
     pub usage: roles::Usage,
+}
+
+/// How a folder's pictures would be described on the next scan, for the Folders screen.
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+pub struct DescribePlan {
+    /// Describing is switched on in Settings.
+    pub enabled: bool,
+    /// The engine and model, as Settings shows them.
+    pub engine: String,
+    /// It runs on this PC: nothing is sent and nothing is paid.
+    pub local: bool,
+    /// The model files are installed, or the API has a key.
+    pub ready: bool,
+    /// Pictures still without a caption.
+    pub pending: u32,
+    /// For an API: sending this folder's pictures has been confirmed.
+    pub confirmed: bool,
+    /// For an API: what describing the pending pictures would cost, from list prices.
+    pub estimate_usd: f64,
+    pub limit_usd: f64,
+    /// Who keeps what is sent and for how long, in the provider's words.
+    pub retention: String,
 }
 
 /// What a paid run would cost, before it starts.

@@ -17,7 +17,17 @@ pub(crate) fn file_label(id: &str) -> &'static str {
         "inst" => "Same-object encoder (DINOv2)",
         "sem-image" => "Picture encoder (SigLIP 2)",
         "sem-text" => "Query encoder (SigLIP 2)",
-        _ => "Query encoder's word list",
+        "sem-tokenizer" => "Query encoder's word list",
+        "cap-vision" => "Describer (Florence-2): sees the picture",
+        "cap-embed" => "Describer (Florence-2): word table",
+        "cap-encoder" => "Describer (Florence-2): joins picture and question",
+        "cap-decoder" => "Describer (Florence-2): writes the words",
+        "cap-tokenizer" => "Describer's word list",
+        "cap-text" => "Caption encoder (BGE-M3)",
+        "cap-text-tokenizer" => "Caption encoder's word list",
+        "text-det" => "Text finder (PP-OCRv5)",
+        "text-rec" => "Text reader (EasyOCR Bengali)",
+        _ => "Model file",
     }
 }
 

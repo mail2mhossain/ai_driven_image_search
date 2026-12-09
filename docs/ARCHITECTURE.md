@@ -503,7 +503,7 @@ CREATE TABLE assets (
   tags TEXT,                                          -- from an API describer, if any
   kind TEXT, kind_margin REAL,                        -- photo | screenshot | document | graphic (7a)
   event_id INTEGER REFERENCES events(id),             -- section 7a
-  cap_vec BLOB,                                       -- caption embedding, float32
+  cap_vec BLOB,                                       -- caption embedding, float16
   text_model TEXT,                                    -- which model wrote caption / ocr
   visual_status TEXT NOT NULL DEFAULT 'pending',      -- pending | done | alias | error
   text_status   TEXT NOT NULL DEFAULT 'pending',
@@ -776,6 +776,13 @@ flowchart TD
 - **Three lists.** SigLIP 2 carries recall and works after pass 1. The caption list adds precision
   on descriptive queries once pass 2 has reached a photo. FTS5 catches exact words: text inside the
   image, a file name, an object class. A missing list simply contributes nothing.
+- **As built (Phase 4).** The lists are fused by rank with weights 1.0 for the pictures, 0.3
+  for captions and 0.3 for keywords; `Tuning` in `crates/search` holds them and
+  `smriti-cli eval-text` compares other settings, score fusion included. The numbers behind
+  the choice, and why it should be made again on a real photo folder, are in PLAN.md under
+  Phase 4. The keyword expression is built in `crates/core/src/keywords.rs`: nothing typed
+  reaches FTS5 as syntax. A picture's text comes from two readers, Florence-2 for Latin
+  script and the text reader for Bengali, merged in `crates/pipeline/src/describe.rs`.
 - **Rewrites** apply to the caption list only and are deterministic: the normalized query plus a
   keyword bag. A language-model engine, if chosen in Settings, replaces them through
   `QueryRewriter` (section 9a), with the rule-based result used when it fails.

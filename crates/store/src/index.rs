@@ -124,6 +124,32 @@ pub struct Pending {
     pub rel_path: String,
 }
 
+/// What a describer wrote about one picture.
+pub struct TextRecord<'a> {
+    pub caption: &'a str,
+    /// Text read in the picture; empty when there is none.
+    pub ocr_text: &'a str,
+    /// Engine and model, as "local/florence-2-base".
+    pub text_model: &'a str,
+    /// More words for the keyword index only, beside the text as read.
+    pub search_extra: &'a str,
+}
+
+/// A picture's caption and text as stored.
+#[derive(Clone, Debug, Default)]
+pub struct AssetText {
+    pub caption: Option<String>,
+    pub ocr_text: Option<String>,
+    pub text_model: Option<String>,
+}
+
+/// A keyword hit: the asset, how well it matched (higher is better) and the passage.
+pub struct KeywordHit {
+    pub asset_id: i64,
+    pub score: f32,
+    pub snippet: String,
+}
+
 /// A detected object about to be recorded.
 pub struct NewObject {
     pub class_name: String,
@@ -285,6 +311,87 @@ impl IndexDb {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?.into_iter().filter_map(|(asset_id, path)| path.map(|rel_path| Pending { asset_id, rel_path })).collect())
     }
 
+    /// Assets that still need a caption, each with a file that is present.
+    pub fn pending_text(&self) -> Result<Vec<Pending>> {
+        let mut q = self.db.prepare(
+            "SELECT a.id, (SELECT MIN(f.rel_path) FROM files f WHERE f.asset_id = a.id AND f.missing = 0) FROM assets a
+             WHERE a.text_status = 'pending' AND a.width IS NOT NULL AND a.canonical_asset_id IS NULL ORDER BY a.id",
+        )?;
+        let rows = q.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?.into_iter().filter_map(|(asset_id, path)| path.map(|rel_path| Pending { asset_id, rel_path })).collect())
+    }
+
+    /// Captions that have no vector yet: written before the caption encoder was installed,
+    /// or with another one.
+    pub fn captions_without_vector(&self) -> Result<Vec<(i64, String)>> {
+        let mut q = self.db.prepare("SELECT id, caption FROM assets WHERE text_status = 'done' AND cap_vec IS NULL AND caption IS NOT NULL AND caption <> '' ORDER BY id")?;
+        let rows = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Record a picture's caption and text, with the caption's vector when there is one,
+    /// and enter both in the keyword index: one transaction.
+    pub fn set_text(&mut self, asset_id: i64, text: &TextRecord, cap_vec: Option<&[f32]>) -> Result<()> {
+        let tx = self.db.transaction()?;
+        let ocr = Some(text.ocr_text).filter(|t| !t.is_empty());
+        tx.execute(
+            "UPDATE assets SET caption = ?2, ocr_text = ?3, text_model = ?4, cap_vec = ?5, text_status = 'done' WHERE id = ?1",
+            params![asset_id, text.caption, ocr, text.text_model, cap_vec.map(f16_bytes)],
+        )?;
+        let searched = ocr.map(|t| if text.search_extra.is_empty() { t.to_owned() } else { format!("{t}\n{}", text.search_extra) });
+        tx.execute("UPDATE assets_fts SET caption = ?2, ocr_text = ?3 WHERE rowid = ?1", params![asset_id, smriti_core::keywords::fold(text.caption), searched.as_deref().map(smriti_core::keywords::fold)])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn set_cap_vec(&self, asset_id: i64, cap_vec: &[f32]) -> Result<()> {
+        self.db.execute("UPDATE assets SET cap_vec = ?2 WHERE id = ?1", params![asset_id, f16_bytes(cap_vec)])?;
+        Ok(())
+    }
+
+    /// The describer could not write about this picture; it is not tried again until the
+    /// folder is described afresh.
+    pub fn text_failed(&self, asset_id: i64) -> Result<()> {
+        self.db.execute("UPDATE assets SET text_status = 'error' WHERE id = ?1", [asset_id])?;
+        Ok(())
+    }
+
+    /// Forget every caption and text, so that the next run describes the folder again.
+    /// The picture vectors and the objects are not touched.
+    pub fn clear_text(&mut self) -> Result<()> {
+        let tx = self.db.transaction()?;
+        tx.execute("UPDATE assets SET caption = NULL, ocr_text = NULL, tags = NULL, cap_vec = NULL, text_model = NULL, text_status = 'pending' WHERE text_status IN ('done', 'error', 'pending')", [])?;
+        tx.execute("UPDATE assets_fts SET caption = NULL, ocr_text = NULL, tags = NULL", [])?;
+        tx.execute("DELETE FROM spaces WHERE name = 'cap'", [])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Forget the caption vectors only: the caption encoder changed.
+    pub fn clear_caption_vectors(&self) -> Result<()> {
+        self.db.execute("UPDATE assets SET cap_vec = NULL WHERE cap_vec IS NOT NULL", [])?;
+        Ok(())
+    }
+
+    pub fn asset_text(&self, asset_id: i64) -> Result<AssetText> {
+        Ok(self
+            .db
+            .query_row("SELECT caption, ocr_text, text_model FROM assets WHERE id = ?1", [asset_id], |r| Ok(AssetText { caption: r.get(0)?, ocr_text: r.get(1)?, text_model: r.get(2)? }))
+            .optional()?
+            .unwrap_or_default())
+    }
+
+    /// The best keyword matches of an FTS5 expression (see `smriti_core::keywords`), best
+    /// first. Words in the text of a picture and in a place name count double, a file name half.
+    pub fn keywords(&self, expression: &str, limit: usize) -> Result<Vec<KeywordHit>> {
+        let mut q = self.db.prepare_cached(
+            "SELECT rowid, -bm25(assets_fts, 1.0, 2.0, 1.0, 1.0, 0.5, 2.0) AS score, snippet(assets_fts, -1, char(2), char(3), ' … ', 14)
+             FROM assets_fts WHERE assets_fts MATCH ?1 ORDER BY score DESC LIMIT ?2",
+        )?;
+        let rows = q.query_map(params![expression, limit as i64], |r| Ok(KeywordHit { asset_id: r.get(0)?, score: r.get::<_, f64>(1)? as f32, snippet: r.get(2)? }))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// The model and vector size a space was written with.
     pub fn space(&self, name: &str) -> Result<Option<(String, usize)>> {
         Ok(self.db.query_row("SELECT model, dim FROM spaces WHERE name = ?1", [name], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as usize))).optional()?)
@@ -306,17 +413,26 @@ impl IndexDb {
         Ok(())
     }
 
-    /// How many vectors a space holds ("sem" or "inst").
+    /// How many vectors a space holds ("sem", "inst" or "cap").
     pub fn vector_count(&self, space: &str) -> Result<usize> {
+        if space == "cap" {
+            return Ok(self.db.query_row("SELECT COUNT(*) FROM assets WHERE cap_vec IS NOT NULL", [], |r| r.get::<_, i64>(0))? as usize);
+        }
         let column = vector_column(space)?;
         Ok(self.db.query_row(&format!("SELECT COUNT(*) FROM items WHERE {column} IS NOT NULL"), [], |r| r.get::<_, i64>(0))? as usize)
     }
 
     /// Every vector of a space in item order: item id, asset id, object number (-1 for the
     /// whole picture), the 16-bit floats as bytes.
+    /// A caption's vector belongs to the picture, not to an item: its item id is -1.
     pub fn each_vector(&self, space: &str, f: &mut VectorVisitor) -> Result<()> {
-        let column = vector_column(space)?;
-        let mut q = self.db.prepare(&format!("SELECT id, asset_id, obj_idx, {column} FROM items WHERE {column} IS NOT NULL ORDER BY id"))?;
+        let sql = if space == "cap" {
+            "SELECT -1, id, -1, cap_vec FROM assets WHERE cap_vec IS NOT NULL ORDER BY id".to_owned()
+        } else {
+            let column = vector_column(space)?;
+            format!("SELECT id, asset_id, obj_idx, {column} FROM items WHERE {column} IS NOT NULL ORDER BY id")
+        };
+        let mut q = self.db.prepare(&sql)?;
         let mut rows = q.query([])?;
         while let Some(r) = rows.next()? {
             f(r.get(0)?, r.get(1)?, r.get(2)?, r.get_ref(3)?.as_blob()?)?;
@@ -356,12 +472,12 @@ impl IndexDb {
     /// Assets with at least one file present: what a search may return.
     /// What search covers: pictures with a vector, pictures with their objects too, and
     /// pictures that will have a vector once indexing is done.
-    pub fn coverage(&self) -> Result<(u32, u32, u32)> {
+    pub fn coverage(&self) -> Result<(u32, u32, u32, u32)> {
         Ok(self.db.query_row(
-            "SELECT COALESCE(SUM(visual_status = 'done'), 0), COALESCE(SUM(visual_status = 'done' AND object_status = 'done'), 0), COUNT(*)
+            "SELECT COALESCE(SUM(visual_status = 'done'), 0), COALESCE(SUM(visual_status = 'done' AND object_status = 'done'), 0), COUNT(*), COALESCE(SUM(text_status = 'done'), 0)
              FROM assets WHERE visual_status IN ('done', 'pending') AND width IS NOT NULL",
             [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )?)
     }
 
@@ -490,6 +606,8 @@ impl IndexDb {
             embedded: count("SELECT COUNT(*) FROM assets WHERE visual_status = 'done'")?,
             with_objects: count("SELECT COUNT(*) FROM assets WHERE visual_status = 'done' AND object_status = 'done'")?,
             to_embed: count("SELECT COUNT(*) FROM assets WHERE visual_status IN ('done', 'pending') AND width IS NOT NULL")?,
+            described: count("SELECT COUNT(*) FROM assets WHERE text_status = 'done'")?,
+            to_describe: count("SELECT COUNT(*) FROM assets WHERE text_status IN ('done', 'pending') AND width IS NOT NULL AND canonical_asset_id IS NULL")?,
             skipped,
             index_bytes: (self.thumb_bytes()? + ["index.db", "index.db-wal"].iter().filter_map(|f| std::fs::metadata(self.dir.join(f)).ok()).map(|m| m.len()).sum::<u64>()) as f64,
         })
@@ -604,6 +722,33 @@ mod tests {
         let s = ix.stats().unwrap();
         assert_eq!((s.files, s.assets, s.errors), (4, 3, 1));
         assert_eq!(ix.errors(10).unwrap()[0].rel_path, "bad.jpg");
+
+        // Captions and text: stored, found by their words, and forgotten on request.
+        assert_eq!(ix.pending_text().unwrap().len(), 2);
+        ix.set_text(a, &TextRecord { caption: "A dog running on a beach.", ocr_text: "ঢাকা বিশ্ববিদ্যালয়\nOPEN 9 AMto 5", text_model: "local/florence-2-base", search_extra: "AM to" }, Some(&[0.5; 8])).unwrap();
+        assert_eq!((ix.pending_text().unwrap().len(), ix.vector_count("cap").unwrap(), ix.stats().unwrap().described), (1, 1, 1));
+        fn hits(ix: &IndexDb, e: &str) -> Vec<i64> {
+            ix.keywords(e, 10).unwrap().iter().map(|h| h.asset_id).collect()
+        }
+        assert_eq!(hits(&ix, "\"beach\""), [a]);
+        assert_eq!(hits(&ix, "\"বিশ্ববিদ্যালয়\"*"), [a]);
+        assert_eq!(hits(&ix, "\"one\""), [a], "the file name is indexed too");
+        assert!(hits(&ix, "\"cat\"").is_empty());
+        assert_eq!(hits(&ix, "\"am\""), [a], "found through the extra words");
+        assert_eq!(ix.asset_text(a).unwrap().ocr_text.as_deref(), Some("ঢাকা বিশ্ববিদ্যালয়\nOPEN 9 AMto 5"));
+        assert!(ix.keywords("\"open\"", 10).unwrap()[0].snippet.contains("\u{2}OPEN\u{3}"));
+        assert_eq!(ix.asset_text(a).unwrap().text_model.as_deref(), Some("local/florence-2-base"));
+        let mut seen = Vec::new();
+        ix.each_vector("cap", &mut |item, asset, obj, bytes| {
+            seen.push((item, asset, obj, bytes.len()));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(seen, [(-1, a, -1, 16)]);
+        ix.clear_text().unwrap();
+        assert!(hits(&ix, "\"beach\"").is_empty());
+        assert_eq!((ix.pending_text().unwrap().len(), ix.vector_count("cap").unwrap()), (2, 0));
+        assert_eq!(hits(&ix, "\"one\""), [a]);
 
         // A second writer is refused while the first holds the lock.
         let lock = WriterLock::acquire(tmp.path()).unwrap();

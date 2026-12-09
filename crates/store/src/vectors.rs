@@ -255,7 +255,7 @@ mod tests {
     use crate::{NewAsset, NewObject};
 
     fn unit(seed: u32, dim: usize) -> Vec<f32> {
-        let mut v: Vec<f32> = (0..dim).map(|i| (((seed + 1) * (i as u32 + 7) * 2654435761u32.wrapping_mul(seed + i as u32 + 1)) % 1000) as f32 / 1000.0 - 0.5).collect();
+        let mut v: Vec<f32> = (0..dim).map(|i| (((seed + 1).wrapping_mul(i as u32 + 7).wrapping_mul(2654435761u32.wrapping_mul(seed + i as u32 + 1))) % 1000) as f32 / 1000.0 - 0.5).collect();
         let n = v.iter().map(|x| x * x).sum::<f32>().sqrt();
         v.iter_mut().for_each(|x| *x /= n);
         v

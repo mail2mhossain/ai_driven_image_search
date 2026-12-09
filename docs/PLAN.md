@@ -627,48 +627,61 @@ this PC unless changed).
 
 Tasks:
 
-- [ ] Local `Describer`: Florence-2-base caption and OCR in the inference actor, ported from
+- [x] Local `Describer`: Florence-2-base caption and OCR in the inference actor, ported from
       the Phase 0 spike (`spikes/probe/src/florence.rs`): every part has a GPU path and a CPU path. On the
       GPU (DirectML) the decoder is the two cut files `dec_first.onnx` and `dec_cache.onnx`,
       because DirectML runs the merged file's cached branch wrongly; on the CPU it is the
       merged file. Auto picks per part: image encoder on the GPU, decoder wherever the
       start-up timing is faster. Greedy decoding with the no-repeat rule. The manifest names
       the exact tested file per part and per processor.
+      *As built: `crates/inference/src/text_models.rs`. The image encoder runs on the graphics card when it is allowed; the word table and the encoder on the processor. The decoder is the merged file on the processor. The two cut files are optional in `models.toml`: when they are in the models folder and the card is in use, both ways are timed on the test picture at first load, and the card is kept only if it writes the same words faster; the answer is remembered per card. On the development laptop the processor won (15 ms a word against 23). The cut files are not hosted yet, so a download never fetches them. Self-test references for the describer, the text reader and the caption encoder are in `selftest.json`, and all seven models pass on the card and on the processor.*
 - [ ] Decoder file: FP32 for the standard profile (same text as the reference, 15 to 20 ms per
       token), 8-bit for the light profile (about 7 ms per token). On the gold set, compare
       search quality with 8-bit captions against FP32 captions; if equal, 8-bit becomes the
       standard.
-- [ ] API `Describer` for Anthropic, Gemini and OpenAI: one structured prompt returning caption,
+      *As built: the manifest gives the standard profile the FP32 decoder and the light profile the 8-bit one. **Open:** the gold-set comparison of 8-bit against FP32 captions has not been run.*
+- [x] API `Describer` for Anthropic, Gemini and OpenAI: one structured prompt returning caption,
       visible text and tags as JSON, validated and repaired or rejected.
-- [ ] In-app language model as a second local describer: **dropped for CPU-only use** (Phase 0
+      *As built in Phase 3 (caption and visible text). **Tags are not asked for or stored yet**; the `tags` column stays empty. Indexing now uses the API describer when it is chosen in Settings and the folder's pictures were confirmed for sending. No call to a real API has been made from this code: that test is the owner's, with their keys.*
+- [x] In-app language model as a second local describer: **dropped for CPU-only use** (Phase 0
       measured: about 19 s per photo). It may return as an opt-in action on one photo or a reranker
       of the top few results; revisit bulk use only for PCs with a GPU of 8 GB or more.
-- [ ] Bengali text in images, by the route chosen in Phase 0: a dedicated local model (PP-OCRv5
+      *Dropped, as decided.*
+- [x] Bengali text in images, by the route chosen in Phase 0: a dedicated local model (PP-OCRv5
       mobile text detector, then EasyOCR's Bengali recogniser, which also reads Latin letters),
       ported to Rust and run only on photos marked as containing text; or an API describer.
       Florence-2 OCR stays for Latin script. The model must first pass on real photos from the
       test folder; if it fails there, the UI says that Bengali text in photos needs an API
       describer.
-- [ ] Indexing pass 2, whole images only: describe → store `caption`, `ocr_text`, `tags` (API
+      *As built: the PP-OCRv5 detector and the EasyOCR Bengali recogniser run from Rust, on the card (fixed widths 256, 512, 1024) or the processor. The detector runs on every picture, because it is fast and no image type exists yet (Phase 5). A line is kept when it is at least 70 % Bengali, has three Bengali letters and scores 0.8 or more; the bar was set on the 26 sign photographs of `spikes/data/bn_real`, where lines read right scored 0.85 and up. On those photographs clean printed words are read right (পার্কিং, পানীয় জল, ওভারটেকিং নিষেধ) and painted or small lettering still comes out as wrong words that pass the bar. Florence-2 is asked for text only when the reader saw a confident Latin line, and anything it writes outside Latin script is dropped: shown Bengali, it answers in meaningless Devanagari.*
+- [x] Indexing pass 2, whole images only: describe → store `caption`, `ocr_text`, `tags` (API
       describers only), `text_model` →
       caption embedding on CPU → `cap` space → `assets_fts`.
+      *As built: the Text stage of `index_folder`, after Objects. Captions go to `assets.caption`, text to `ocr_text`, the engine and model to `text_model`, the caption's BGE-M3 vector to `cap_vec` and the `cap` space. Captions are written even when the caption encoder's file is missing; a later scan adds their vectors. The keyword index also holds Florence-2's glued words cut apart ("storyMidjourney" is found by "story"), and Bengali letters with two Unicode spellings are folded to one in the index and in the query.*
 - [ ] Pass 2 order, because it is the slow pass (Phase 0: 0.5 to 0.7 s per short caption, 7 to
       9 hours for 50,000 photos): a short caption for every photo first; text reading only for
       photos whose image type is screenshot, document or text-heavy; detailed captions as an
       optional later sweep. The UI shows the estimate and what each stage adds to search.
-- [ ] `assets_fts` and `events_fts` use `unicode61 categories 'L* N* Co Mn Mc'`, and Bengali
+      *As built: one stage writes the caption and the text of a picture together. Text reading is not limited by image type (none exists yet); it is limited by what the text detector finds. Measured on the development laptop: about 1 s for a photo without text, and 3 to 3.4 s a picture on average over the two test folders, which are mostly signs and screenshots. **Not built:** the time estimate in the UI before the stage starts, and the detailed-caption sweep.*
+- [x] `assets_fts` and `events_fts` use `unicode61 categories 'L* N* Co Mn Mc'`, and Bengali
       query words go in as prefix queries (Phase 0: the default tokenizer splits Bengali words
       at every vowel sign).
-- [ ] Job control: pass 2 over 50,000 photos takes hours on any engine, so it is resumable,
+      *As built for `assets_fts` (`events_fts` comes with events in Phase 5). `crates/core/src/keywords.rs` cuts the query into words, drops English filler words, quotes every word and joins them with OR; a Bengali word is also a prefix.*
+- [x] Job control: pass 2 over 50,000 photos takes hours on any engine, so it is resumable,
       pausable and runs behind search. For paid describers: cost estimate against the spending
       limit before start. Batch endpoints, with the retention trade-off shown, are the last
       task of the phase and are dropped if time is short.
-- [ ] Re-describe selected folders with a different engine without touching the vectors.
-- [ ] Text search becomes three lists (SigLIP 2, caption embedding, FTS5 over caption, OCR,
+      *As built: the stage pauses, stops and continues like the others, and search jobs go ahead of it. For an API the Folders screen shows how many pictures wait, the estimated cost and the limit, and asks before the first send; the run stops when it has spent the limit unless the user agreed to go over. Batch endpoints are dropped.*
+- [x] Re-describe selected folders with a different engine without touching the vectors.
+      *As built: "Describe again…" on the Folders screen and `smriti-cli redescribe`.*
+- [x] Text search becomes three lists (SigLIP 2, caption embedding, FTS5 over caption, OCR,
       classes, file name, place) with sanitised FTS5 input.
-- [ ] `ScoreFusion` as the second `Fusion` implementation.
-- [ ] UI: second progress bar, caption and OCR text in the detail panel with their source model,
+      *As built: `words` (SigLIP 2), `caption` (BGE-M3, left out when no searched folder has caption vectors or the encoder cannot run) and `keywords` (FTS5 with BM25 weights: text and place 2, caption, classes and tags 1, file name 0.5).*
+- [x] `ScoreFusion` as the second `Fusion` implementation.
+      *As built, and compared below; not the default.*
+- [x] UI: second progress bar, caption and OCR text in the detail panel with their source model,
       snippets in "why it matched".
+      *As built: the Folders bar shows the Text stage with its own count; clicking a result opens a panel with the description, the text read in the picture, which engine wrote them and why the picture was found, with the matched words marked. Settings → Engines has a switch for describing, and Settings → Models lists the new files with their licences.*
 
 Local and API in this phase: describing photos works on this PC with no setup (Florence-2, the
 default), or through Anthropic, Gemini or OpenAI, which is faster and writes richer captions and
@@ -680,6 +693,45 @@ costs about $5 to $20 for a 50,000-photo folder on the cheapest models by list p
 SigLIP 2 alone, plus captions, plus FTS5, with RRF and with score fusion, and separately for
 local and API captions on the same sample of photos. Fusion method and list
 weights are chosen from these numbers.
+
+**Measured** (`smriti-cli eval-text`, the 38 pictures and 32 queries of `eval/gold.tsv`, each
+query in English and in Bengali; "first" is the number of queries whose picture came first):
+
+| Lists | English first | English MRR | Bengali first | Bengali MRR |
+|---|---|---|---|---|
+| Pictures alone (SigLIP 2) | 32 | 1.000 | 24 | 0.809 |
+| + captions 0.5, by rank | 30 | 0.950 | 27 | 0.857 |
+| + keywords 0.5, by rank | 30 | 0.964 | 24 | 0.809 |
+| + captions 0.3 + keywords 0.3, by rank | 29 | 0.929 | 27 | 0.856 |
+| + captions 0.5 + keywords 0.5, by rank | 28 | 0.914 | 27 | 0.857 |
+| + captions 0.5, by score | 31 | 0.975 | 26 | 0.842 |
+| + captions 0.3 + keywords 0.3, by score | 30 | 0.969 | 26 | 0.840 |
+| + captions 0.5 + keywords 0.5, by score | 28 | 0.923 | 26 | 0.842 |
+| Captions alone | 26 | 0.867 | 24 | 0.821 |
+| Keywords alone | 24 | 0.780 | 0 | 0.000 |
+
+What the numbers say. SigLIP 2 alone already puts every English query's picture first on this
+set, so any added list can only lower the English score, and it does, by one to four queries.
+Captions help Bengali (24 to 27 first): BGE-M3 carries a Bengali query to an English caption.
+Keywords alone find nothing for Bengali scene queries, because the captions are in English;
+their use is words printed in the picture, which this set barely tests (4 queries).
+
+**Chosen:** fusion by rank (RRF), picture list 1.0, captions 0.3, keywords 0.3. Rank and score
+fusion are within one query of each other here; rank fusion needs no assumption about how the
+three kinds of score compare, and it is the better of the two for Bengali. **This choice
+rests on 38 pictures and should be made again on a real photo folder**, where SigLIP 2 will
+not be perfect in English and the added lists have room to help.
+
+The local-against-API caption comparison has not been run: it needs real API calls.
+
+Query time with the three lists, on the development laptop: 636 ms median, of which the
+SigLIP 2 query encoder is 442 ms and the caption encoder most of the rest, both on the
+processor. The first query after start-up waits for both to load: 57 s from a cold disk,
+against 36 s before the caption encoder was added.
+
+Exit check, on the 26 sign photographs and the 38 test pictures together: পার্কিং, পানীয় জল,
+ওভারটেকিং নিষেধ, "drinking water", "difficulty level" and "only 48 hours left" each bring the
+picture carrying those words to first place, and the result shows the matched words.
 
 ---
 

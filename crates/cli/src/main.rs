@@ -4,7 +4,8 @@
 //!   smriti-cli add <path>                   add a folder
 //!   smriti-cli remove <id>                  forget a folder and delete its index
 //!   smriti-cli relocate <id> <new path>     the folder moved; keep its index
-//!   smriti-cli index <id> [--no-models]     catalogue a folder and, with the models installed, embed it
+//!   smriti-cli index <id> [--no-models] [--no-text]   catalogue a folder and, with the models installed, embed and describe it
+//!   smriti-cli redescribe <id>              forget a folder's captions and text; the next index run writes them again
 //!   smriti-cli stats <id>                   counts, skipped files and the first errors
 //!   smriti-cli gallery <id> [offset limit]  a page of the gallery
 //!   smriti-cli hardware [runtime library]   graphics cards and the GPU provider check
@@ -14,9 +15,12 @@
 //!   smriti-cli models                       which model files are installed
 //!   smriti-cli download                     fetch the missing model files
 //!   smriti-cli selftest [--write <file>]    load and time every model; --write stores references
+//!   smriti-cli describe <image>...          caption and text of single pictures, as indexing would store them
 //!   smriti-cli search <id[,id]> <text>      search by text
 //!   smriti-cli similar <id[,id]> <image> [scene weight 0..1] [x1,y1,x2,y2]   search by image
 //!   smriti-cli eval <id> [gold file]        the gold set: recall@10 and MRR per type
+//!   smriti-cli eval-text <id> [gold file]   the gold set's text queries under each combination of the three lists
+//!   smriti-cli captions <id>                every caption and text in a folder's index
 //!   smriti-cli bench <id[,id]>              query timings
 //!   smriti-cli bench-vectors <pictures> <vectors per picture> <size>   the exact search alone, on made-up vectors
 //!
@@ -43,6 +47,7 @@ fn main() -> Result<()> {
     let profile = if flag("--light") { Profile::Light } else { Profile::Standard };
     let use_gpu = !flag("--cpu");
     let no_models = flag("--no-models");
+    let no_text = flag("--no-text");
     let arg = |i: usize| args.get(i).map(String::as_str).with_context(|| format!("missing argument {i}; run without arguments for help"));
     let store = || AppStore::open(&smriti_platform::data_dir()?);
     match args.first().map(String::as_str) {
@@ -70,7 +75,8 @@ fn main() -> Result<()> {
                 eprintln!("no place table found: pictures get no place names");
             }
             let engine = if no_models { None } else { Some(models::engine(profile, use_gpu)?) };
-            let options = smriti_pipeline::Options { geocoder: places.as_ref(), engine: engine.as_ref(), max_objects: 0, drop_gps: false };
+            let describer = engine.as_ref().filter(|e| !no_text && smriti_pipeline::LocalDescriber::installed(e)).map(|e| smriti_pipeline::LocalDescriber::new(e, smriti_inference::Priority::Indexing));
+            let options = smriti_pipeline::Options { geocoder: places.as_ref(), engine: engine.as_ref(), max_objects: 0, drop_gps: false, describer: describer.as_ref().map(|d| d as &dyn smriti_core::roles::Describer) };
             let mut stage = (smriti_core::Stage::Catalogue, Instant::now());
             let p = smriti_pipeline::index_folder(&folder.id, Path::new(&folder.path), &store.index_dir(&folder.id), &options, &Control::default(), &mut |p| {
                 if p.stage != stage.0 {
@@ -78,7 +84,7 @@ fn main() -> Result<()> {
                     stage = (p.stage, Instant::now());
                 }
                 if last.elapsed().as_secs() >= 2 {
-                    eprintln!("  files {} of {}{}  vectors {} of {}  objects {} of {}", p.done, p.found, if p.scanning { "+" } else { "" }, p.vectors_done, p.vectors_total, p.objects_done, p.objects_total);
+                    eprintln!("  files {} of {}{}  vectors {} of {}  objects {} of {}  captions {} of {}", p.done, p.found, if p.scanning { "+" } else { "" }, p.vectors_done, p.vectors_total, p.objects_done, p.objects_total, p.text_done, p.text_total);
                     last = Instant::now();
                 }
             })?;
@@ -88,7 +94,7 @@ fn main() -> Result<()> {
             }
             store.mark_indexed(&folder.id)?;
             let secs = t.elapsed().as_secs_f64();
-            println!("{:?} in {secs:.1} s: found {}, unchanged {}, linked {}, added {}, errors {}, vectors {} of {}, objects {} of {}", p.state, p.found, p.unchanged, p.linked, p.added, p.errors, p.vectors_done, p.vectors_total, p.objects_done, p.objects_total);
+            println!("{:?} in {secs:.1} s: found {}, unchanged {}, linked {}, added {}, errors {}, vectors {} of {}, objects {} of {}, captions {} of {}", p.state, p.found, p.unchanged, p.linked, p.added, p.errors, p.vectors_done, p.vectors_total, p.objects_done, p.objects_total, p.text_done, p.text_total);
             if p.added > 0 {
                 println!("{:.1} new images a second", p.added as f64 / secs);
             }
@@ -97,13 +103,20 @@ fn main() -> Result<()> {
             let store = store()?;
             let ix = IndexDb::open(&store.index_dir(&store.folder(arg(1)?)?.id))?;
             let s = ix.stats()?;
-            println!("files {}  assets {}  aliases {}  errors {}  with vector {}  with objects {}  of {}  index {:.1} MB", s.files, s.assets, s.aliases, s.errors, s.embedded, s.with_objects, s.to_embed, s.index_bytes / 1e6);
+            println!("files {}  assets {}  aliases {}  errors {}  with vector {}  with objects {}  of {}  with caption {} of {}  index {:.1} MB", s.files, s.assets, s.aliases, s.errors, s.embedded, s.with_objects, s.to_embed, s.described, s.to_describe, s.index_bytes / 1e6);
             for c in &s.skipped {
                 println!("not decoded: {} {}", c.count, c.kind);
             }
             for e in ix.errors(20)? {
                 println!("error: {}: {}", e.rel_path, e.message);
             }
+        }
+        Some("redescribe") => {
+            let store = store()?;
+            let dir = store.index_dir(&store.folder(arg(1)?)?.id);
+            let _lock = smriti_store::WriterLock::acquire(&dir)?;
+            IndexDb::open(&dir)?.clear_text()?;
+            println!("captions and text forgotten; run index to write them again");
         }
         Some("gallery") => {
             let store = store()?;
@@ -127,6 +140,7 @@ fn main() -> Result<()> {
         Some("models") => models::list(profile)?,
         Some("download") => models::download(profile)?,
         Some("selftest") => models::self_test(profile, use_gpu, args.iter().position(|a| a == "--write").and_then(|i| args.get(i + 1)).map(Path::new))?,
+        Some("describe") => models::describe(profile, use_gpu, &args[1..])?,
         Some("search") => search::text(profile, use_gpu, arg(1)?, arg(2)?, 20)?,
         Some("similar") => {
             let region = match args.get(4) {
@@ -139,6 +153,15 @@ fn main() -> Result<()> {
             search::similar(profile, use_gpu, arg(1)?, Path::new(arg(2)?), args.get(3).map_or(Ok(0.5), |s| s.parse())?, region, 20)?
         }
         Some("eval") => search::eval(profile, use_gpu, arg(1)?, Path::new(args.get(2).map_or("eval/gold.tsv", String::as_str)))?,
+        Some("eval-text") => search::eval_text(profile, use_gpu, arg(1)?, Path::new(args.get(2).map_or("eval/gold.tsv", String::as_str)))?,
+        Some("captions") => {
+            let store = store()?;
+            let ix = IndexDb::open(&store.index_dir(&store.folder(arg(1)?)?.id))?;
+            for item in ix.gallery(0, 100_000)?.items {
+                let t = ix.asset_text(item.asset_id as i64)?;
+                println!("{}\t{}\t{}\t{}", item.rel_path, t.text_model.unwrap_or_default(), t.caption.unwrap_or_default(), t.ocr_text.unwrap_or_default().replace('\n', " | "));
+            }
+        }
         Some("bench") => search::bench(profile, use_gpu, arg(1)?)?,
         Some("bench-vectors") => search::bench_vectors(arg(1)?.parse()?, arg(2)?.parse()?, arg(3)?.parse()?)?,
         Some("generate") => generate(Path::new(arg(1)?), arg(2)?.parse()?)?,

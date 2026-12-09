@@ -47,7 +47,8 @@ The full design is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | 1 | App skeleton, folder indexes, scanner, gallery | Done, apart from tests on a real photo folder |
 | 2 | Local models in the app, indexing with them, search by text and by image | Done on the test sets; a real photo folder and the model download from the server are untested |
 | 3 | Engine per role in Settings, API keys, the Anthropic, Gemini and OpenAI clients, usage ledger | Built and tested against stored replies; no call to a real API has been made yet |
-| 4 to 9 | Captions, text in pictures, filters, packaging | Not started |
+| 4 | Descriptions, text in pictures (English and Bengali), keyword search, three-list text search | Built and tested with the local models on the test sets; the API describers and a real photo folder are untested |
+| 5 to 9 | Filters, events, packaging | Not started |
 
 - [docs/PLAN.md](docs/PLAN.md): the phase-by-phase plan.
 - [docs/PHASE0_RESULTS.md](docs/PHASE0_RESULTS.md): what was measured, including what failed.

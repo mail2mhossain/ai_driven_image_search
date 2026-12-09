@@ -31,6 +31,10 @@ const TABS: [Tab, string][] = [
 
 /** What each model file is for, shown on its card. All are Apache 2.0. */
 const MODEL_NOTES: [string, string][] = [
+  ["Describer", "MIT · Florence-2 writes a short description of each picture and reads printed English."],
+  ["Caption encoder", "MIT · Turns each description, and the query, into numbers, so a query in Bengali finds a description in English."],
+  ["Text finder", "Apache 2.0 · Finds the lines of text in a picture."],
+  ["Text reader", "Apache 2.0 · Reads the lines of Bengali text."],
   [
     "RF-DETR",
     "Apache 2.0 · Finds the objects in a picture, so one of them can be searched for.",
@@ -191,6 +195,19 @@ export default function SettingsScreen({
       </nav>
       <div className="min-w-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-3xl flex-col gap-4 p-6">
+          {tab === "engines" && (
+            <section className="rounded-lg border border-line bg-panel p-4">
+              <label className="flex cursor-pointer items-start gap-3">
+                <input type="checkbox" className="mt-1 accent-accent" checked={settings.describe} onChange={(e) => onChange({ ...settings, describe: e.target.checked })} />
+                <span>
+                  <span className="font-semibold">Describe pictures and read the text in them</span>
+                  <span className="block text-soft">
+                    After a folder is made searchable, each picture gets a short description and the words printed in it are read, so search can find them. This is the slowest part of indexing. Off: scans skip it; what is already written is kept.
+                  </span>
+                </span>
+              </label>
+            </section>
+          )}
           {tab === "engines" && (
             <EnginesSection
               settings={settings}

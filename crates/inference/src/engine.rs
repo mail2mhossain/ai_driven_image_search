@@ -2,6 +2,7 @@
 //! taken before an indexing job, so the window stays quick while a folder is being indexed.
 use crate::manifest::{Manifest, installed};
 use crate::models::{Detector, Model, Text, Vision};
+use crate::text_models::{CaptionEncoder, Florence, FlorenceFiles, Reader, TextLine};
 use crate::{Device, Runtime, cosine};
 use anyhow::{Context, Result, bail};
 use crossbeam_channel::{Receiver, Sender, TryRecvError, bounded, select, unbounded};
@@ -23,17 +24,33 @@ pub enum Kind {
     SemImage,
     /// SigLIP 2's text tower.
     SemText,
+    /// Florence-2: a caption, and the Latin text in a picture.
+    Describer,
+    /// The text finder and the Bengali and Latin reader.
+    Reader,
+    /// BGE-M3: a caption or a query to a vector.
+    CapText,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 4] = [Kind::SemImage, Kind::SemText, Kind::Detector, Kind::Inst];
+    pub const ALL: [Kind; 7] = [Kind::SemImage, Kind::SemText, Kind::Detector, Kind::Inst, Kind::Describer, Kind::Reader, Kind::CapText];
 
+    /// The manifest id of the model's main file: its checksum names the self-test reference
+    /// and, for the encoders, the vector space.
     pub fn id(self) -> &'static str {
+        self.files()[0]
+    }
+
+    /// Every file the model needs.
+    pub fn files(self) -> &'static [&'static str] {
         match self {
-            Kind::Detector => "detector",
-            Kind::Inst => "inst",
-            Kind::SemImage => "sem-image",
-            Kind::SemText => "sem-text",
+            Kind::Detector => &["detector"],
+            Kind::Inst => &["inst"],
+            Kind::SemImage => &["sem-image"],
+            Kind::SemText => &["sem-text", "sem-tokenizer"],
+            Kind::Describer => &["cap-vision", "cap-embed", "cap-encoder", "cap-decoder", "cap-tokenizer"],
+            Kind::Reader => &["text-rec", "text-det"],
+            Kind::CapText => &["cap-text", "cap-text-tokenizer"],
         }
     }
 
@@ -43,6 +60,19 @@ impl Kind {
             Kind::Inst => "Same-object encoder (DINOv2)",
             Kind::SemImage => "Picture encoder (SigLIP 2)",
             Kind::SemText => "Query encoder (SigLIP 2)",
+            Kind::Describer => "Describer (Florence-2)",
+            Kind::Reader => "Text reader (EasyOCR Bengali)",
+            Kind::CapText => "Caption encoder (BGE-M3)",
+        }
+    }
+
+    /// The thread that owns the model. Queries have a thread of their own, and so has the
+    /// slow work of describing, so that neither waits for the other's model.
+    fn thread(self) -> &'static str {
+        match self {
+            Kind::SemText | Kind::CapText => "smriti-text",
+            Kind::Describer | Kind::Reader => "smriti-describe",
+            _ => "smriti-pictures",
         }
     }
 }
@@ -75,6 +105,9 @@ enum Job {
     Inst(Vec<u8>, Reply<Vec<f32>>),
     Detect(Vec<u8>, Reply<Vec<Detection>>),
     Text(String, Reply<Vec<f32>>),
+    Describe(Vec<u8>, bool, Reply<(String, Option<String>)>),
+    Read(Arc<image::RgbImage>, Reply<Vec<TextLine>>),
+    Caption(String, Reply<Vec<f32>>),
     Load(Kind, Reply<()>),
     /// The model's answer to the test input, from the processor: what references are made of.
     Reference(Kind, Reply<Vec<f32>>),
@@ -90,6 +123,7 @@ struct Queue {
 pub struct Engine {
     pictures: Arc<Queue>,
     text: Arc<Queue>,
+    describe: Arc<Queue>,
     shared: Arc<Shared>,
 }
 
@@ -113,7 +147,7 @@ impl Engine {
             std::thread::Builder::new().name(name.into()).spawn(move || Worker { shared, models: HashMap::new(), failed: HashMap::new() }.run(search_rx, indexing_rx)).expect("start an inference thread");
             Arc::new(Queue { search, indexing })
         };
-        Engine { pictures: spawn("smriti-pictures"), text: spawn("smriti-text"), shared }
+        Engine { pictures: spawn("smriti-pictures"), text: spawn("smriti-text"), describe: spawn("smriti-describe"), shared }
     }
 
     pub fn config(&self) -> &EngineConfig {
@@ -147,8 +181,29 @@ impl Engine {
         self.ask(&self.text, Priority::Search, |r| Job::Text(crate::normalise_query(text), r))
     }
 
+    /// A 768 x 768 RGB picture (see `prep::florence`) to a one-sentence caption and, with
+    /// `read_text`, the text Florence-2 sees in it (Latin script only).
+    pub fn describe(&self, priority: Priority, rgb: Vec<u8>, read_text: bool) -> Result<(String, Option<String>)> {
+        self.ask(&self.describe, priority, |r| Job::Describe(rgb, read_text, r))
+    }
+
+    /// The lines of text in a picture at its full size, Bengali and Latin, each with how
+    /// sure the reader is.
+    pub fn read_text(&self, priority: Priority, picture: Arc<image::RgbImage>) -> Result<Vec<TextLine>> {
+        self.ask(&self.describe, priority, |r| Job::Read(picture, r))
+    }
+
+    /// A caption or a query to its BGE-M3 vector.
+    pub fn embed_caption(&self, priority: Priority, text: &str) -> Result<Vec<f32>> {
+        self.ask(&self.text, priority, |r| Job::Caption(text.trim().to_owned(), r))
+    }
+
     fn queue(&self, kind: Kind) -> &Queue {
-        if kind == Kind::SemText { &self.text } else { &self.pictures }
+        match kind.thread() {
+            "smriti-text" => &self.text,
+            "smriti-describe" => &self.describe,
+            _ => &self.pictures,
+        }
     }
 
     /// Load a model now instead of at its first use.
@@ -168,7 +223,7 @@ impl Engine {
 
     /// Close every session, giving the card's memory back.
     pub fn unload(&self) {
-        for queue in [&self.pictures, &self.text] {
+        for queue in [&self.pictures, &self.text, &self.describe] {
             let _ = self.ask(queue, Priority::Search, Job::Unload);
         }
     }
@@ -176,23 +231,26 @@ impl Engine {
     pub fn files_installed(&self, kinds: &[Kind]) -> bool {
         let c = &self.shared.config;
         let manifest = Manifest::bundled();
-        kinds.iter().all(|k| {
-            let needs_tokenizer = *k == Kind::SemText;
-            manifest.file(k.id(), c.profile).is_ok_and(|f| installed(&c.models_dir, f)) && (!needs_tokenizer || manifest.file("sem-tokenizer", c.profile).is_ok_and(|f| installed(&c.models_dir, f)))
-        })
+        kinds.iter().all(|k| k.files().iter().all(|id| manifest.file(id, c.profile).is_ok_and(|f| installed(&c.models_dir, f))))
     }
 
     /// What identifies the vectors a model writes: its file and the input recipe. Two indexes
     /// can be searched together only when these agree.
     pub fn space_tag(&self, kind: Kind) -> Result<String> {
         let file = Manifest::bundled().file(kind.id(), self.shared.config.profile)?;
-        Ok(format!("{}:{}", &file.sha256[..16], if kind == Kind::Inst { "crop224" } else { "squash256" }))
+        let recipe = match kind {
+            Kind::Inst => "crop224",
+            Kind::CapText => "first-token",
+            _ => "squash256",
+        };
+        Ok(format!("{}:{recipe}", &file.sha256[..16]))
     }
 
     /// Numbers in a vector of this model, for the profile in use.
     pub fn dim(&self, kind: Kind) -> usize {
         match (kind, self.shared.config.profile) {
             (Kind::SemImage | Kind::SemText, Profile::Standard) => 1152,
+            (Kind::CapText, _) => 1024,
             _ => 768,
         }
     }
@@ -244,6 +302,18 @@ impl Worker {
                     Model::Text(t) => t.embed(&text),
                     _ => bail!("not a text model"),
                 }))),
+                Job::Describe(rgb, read_text, reply) => drop(reply.send(self.model(Kind::Describer).and_then(|m| match m {
+                    Model::Florence(f) => f.describe(&rgb, read_text),
+                    _ => bail!("not a describer"),
+                }))),
+                Job::Read(picture, reply) => drop(reply.send(self.model(Kind::Reader).and_then(|m| match m {
+                    Model::Reader(r) => r.read(&picture),
+                    _ => bail!("not a text reader"),
+                }))),
+                Job::Caption(text, reply) => drop(reply.send(self.model(Kind::CapText).and_then(|m| match m {
+                    Model::Caption(c) => c.embed(&text),
+                    _ => bail!("not a caption encoder"),
+                }))),
                 Job::Load(kind, reply) => drop(reply.send(self.model(kind).map(|_| ()))),
                 Job::Reference(kind, reply) => drop(reply.send(self.open(kind, Device::Cpu).and_then(|mut m| m.signature()))),
                 Job::Unload(reply) => {
@@ -257,7 +327,7 @@ impl Worker {
     }
 
     fn handles(&self, kind: Kind) -> bool {
-        (kind == Kind::SemText) == (std::thread::current().name() == Some("smriti-text"))
+        std::thread::current().name() == Some(kind.thread())
     }
 
     fn vision(&mut self, kind: Kind, rgb: &[u8]) -> Result<Vec<f32>> {
@@ -273,10 +343,37 @@ impl Worker {
 
     fn open(&self, kind: Kind, device: Device) -> Result<Model> {
         let c = &self.shared.config;
-        let file = Manifest::bundled().file(kind.id(), c.profile)?;
-        anyhow::ensure!(installed(&c.models_dir, file), "The model files are not downloaded yet.");
-        let (rt, path) = (self.runtime()?, c.models_dir.join(&file.local));
+        let manifest = Manifest::bundled();
+        let file = manifest.file(kind.id(), c.profile)?;
+        // The path of one of the model's files, which must be installed.
+        let part = |id: &str| -> Result<PathBuf> {
+            let f = manifest.file(id, c.profile)?;
+            anyhow::ensure!(installed(&c.models_dir, f), "The model files are not downloaded yet.");
+            Ok(c.models_dir.join(&f.local))
+        };
+        let optional = |id: &str| manifest.file(id, c.profile).ok().filter(|f| installed(&c.models_dir, f)).map(|f| c.models_dir.join(&f.local));
+        let (rt, path) = (self.runtime()?, part(kind.id())?);
         Ok(match kind {
+            Kind::Describer => {
+                let files = FlorenceFiles {
+                    vision: path,
+                    embed: part("cap-embed")?,
+                    encoder: part("cap-encoder")?,
+                    decoder: part("cap-decoder")?,
+                    split: optional("cap-dec-first").zip(optional("cap-dec-cache")),
+                    tokenizer: part("cap-tokenizer")?,
+                };
+                // Whether the writing part is quicker on this card is found once and kept.
+                let key = format!("{}|writer-on-card|{}", file.sha256, c.adapter);
+                let known = self.shared.self_tests.lock().unwrap().get(&key).copied();
+                let model = Florence::open(rt, &files, device, known)?;
+                if let (None, Some(faster)) = (known, model.writer_faster_on_gpu) {
+                    self.record(key, faster);
+                }
+                Model::Florence(model)
+            }
+            Kind::Reader => Model::Reader(Reader::open(rt, &part("text-det")?, &path, device)?),
+            Kind::CapText => Model::Caption(CaptionEncoder::open(rt, &path, &part("cap-text-tokenizer")?, device)?),
             Kind::SemImage => Model::Vision(Vision::sem(rt, &path, device)?),
             Kind::Inst => Model::Vision(Vision::inst(rt, &path, device)?),
             Kind::Detector => Model::Detector(Detector::open(rt, &path, device)?),
@@ -358,6 +455,11 @@ impl Worker {
                     Some(true)
                 }
             };
+            // Florence-2 is in two places at once: say where its second half is.
+            if let Model::Florence(f) = &model {
+                let writer = format!("the words are written on the {}", if f.writer == Device::Gpu { "graphics card" } else { "processor" });
+                note = Some(note.map_or(writer.clone(), |n| format!("{n} {writer}")));
+            }
             return Ok((model, device, passed, note));
         }
         bail!("{} could not be loaded", kind.label())

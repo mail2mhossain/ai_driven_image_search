@@ -5,16 +5,21 @@
 //! from that one decode come its thumbnail and, with the models installed, its whole-picture
 //! vector, so search by text works as far as the walk has come. *Vectors* does the same for
 //! pictures catalogued before the models were there. *Objects* then reads each picture again
-//! at full size for the detector and the vectors that search by image needs.
+//! at full size for the detector and the vectors that search by image needs. *Text*, the
+//! slow one, writes a caption for each picture and reads the text in it.
 pub mod decode;
+mod describe;
 pub mod geocode;
+
+pub use describe::LocalDescriber;
 
 use anyhow::Result;
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, bounded};
 use decode::{DecodeError, Decoded};
 use smriti_core::{FileKind, PIPELINE_VERSION, Progress, RunState, SkippedCount, Stage, near_duplicate, select_objects};
 use smriti_inference::{Engine, Kind, Priority, prep};
-use smriti_store::{IndexDb, KnownFile, NewAsset, NewObject, Pending, VecWriter, WriterLock, ensure_cache, thumb_path};
+use smriti_core::roles::{Describer, ErrorKind};
+use smriti_store::{IndexDb, KnownFile, NewAsset, NewObject, Pending, TextRecord, VecWriter, WriterLock, ensure_cache, thumb_path};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -255,6 +260,15 @@ pub fn index_folder(folder_id: &str, root: &Path, index_dir: &Path, options: &Op
             on_progress(&progress);
         })?;
     }
+    if let Some(describer) = options.describer
+        && !control.cancelled()
+    {
+        text_stage(&mut ix, root, options.engine, describer, control, &mut progress, on_progress).inspect_err(|e| {
+            progress.state = RunState::Failed;
+            progress.message = Some(format!("{e:#}"));
+            on_progress(&progress);
+        })?;
+    }
     progress.state = if control.cancelled() { RunState::Cancelled } else { RunState::Done };
     on_progress(&progress);
     Ok(progress)
@@ -272,6 +286,9 @@ pub struct Options<'a> {
     pub max_objects: usize,
     /// Do not keep a picture's coordinates; its place name is still recorded.
     pub drop_gps: bool,
+    /// Who writes the captions and reads the text: the models on this PC or an API. None:
+    /// this run does not describe.
+    pub describer: Option<&'a dyn Describer>,
 }
 
 /// The two vector files of an index, open for appending.
@@ -486,6 +503,114 @@ fn model_stages(ix: &mut IndexDb, root: &Path, engine: &Engine, spaces: &mut Spa
             Outcome::BadFile(m) => {
                 ix.visual_failed(item.asset_id, true, &m)?;
                 progress.objects_total = progress.objects_total.saturating_sub(1);
+            }
+            Outcome::Skip | Outcome::ModelDown(_) => {}
+        }
+        progress.state = if control.paused() { RunState::Paused } else { RunState::Running };
+        if last.elapsed() >= Duration::from_millis(100) {
+            on_progress(progress);
+            last = Instant::now();
+        }
+        Ok(())
+    })?;
+    if let Some(message) = down {
+        progress.message = Some(message);
+    }
+    Ok(())
+}
+
+/// What the Text stage found for one picture.
+struct Written {
+    /// None when the caption was already stored and only its vector was missing.
+    described: Option<smriti_core::roles::Described>,
+    vector: Option<Vec<f32>>,
+}
+
+/// The Text stage: a caption and the text of every picture that has none, and the vector
+/// of each caption. A picture is written in one transaction, so a run stopped here loses
+/// nothing and the next one goes on with the pictures still waiting.
+fn text_stage(ix: &mut IndexDb, root: &Path, engine: Option<&Engine>, describer: &dyn Describer, control: &Control, progress: &mut Progress, on_progress: &mut dyn FnMut(&Progress)) -> Result<()> {
+    // The caption encoder may be missing (its file is not downloaded yet): captions are
+    // written without vectors, and a later run adds them.
+    let encoder = engine.filter(|e| e.files_installed(&[Kind::CapText]));
+    let mut vectors = match encoder {
+        Some(engine) => {
+            let (tag, dim) = (engine.space_tag(Kind::CapText)?, engine.dim(Kind::CapText));
+            if ix.space("cap")?.is_some_and(|(model, _)| model != tag) {
+                ix.clear_caption_vectors()?;
+            }
+            ix.set_space("cap", &tag, dim)?;
+            Some(VecWriter::open(&ensure_cache(ix, "cap", dim)?, dim)?)
+        }
+        None => None,
+    };
+    let mut waiting = ix.pending_text()?;
+    // Captions that only lack their vector go through the same loop, without a describer.
+    let stored: HashMap<i64, String> = if encoder.is_some() { ix.captions_without_vector()?.into_iter().collect() } else { HashMap::new() };
+    waiting.extend(stored.keys().map(|&asset_id| Pending { asset_id, rel_path: String::new() }));
+    let stats = ix.stats()?;
+    (progress.text_done, progress.text_total) = (stats.described, stats.to_describe);
+    if waiting.is_empty() {
+        return Ok(());
+    }
+    progress.stage = Stage::Text;
+    on_progress(progress);
+
+    let embed = |caption: &str| -> std::result::Result<Option<Vec<f32>>, String> {
+        match encoder.filter(|_| !caption.trim().is_empty()) {
+            Some(engine) => engine.embed_caption(Priority::Indexing, caption).map(Some).map_err(|e| format!("{e:#}")),
+            None => Ok(None),
+        }
+    };
+    let work = |item: &Pending| -> Outcome<Written> {
+        if let Some(caption) = stored.get(&item.asset_id) {
+            return match embed(caption) {
+                Ok(vector) => Outcome::Done(Written { described: None, vector }),
+                Err(m) => Outcome::ModelDown(m),
+            };
+        }
+        let img = match reopen(root, &item.rel_path) {
+            Ok(img) => img,
+            Err(Outcome::BadFile(m)) => return Outcome::BadFile(m),
+            Err(_) => return Outcome::Skip,
+        };
+        let described = match describer.describe(&img) {
+            Ok(d) => d,
+            // The answer for this one picture was unusable; the others can still be described.
+            Err(e) if matches!(e.kind, ErrorKind::Declined | ErrorKind::BadReply | ErrorKind::Rejected) => return Outcome::BadFile(e.message),
+            // Anything else (no key, no network, the limit, a model that will not load) stops the stage.
+            Err(e) => return Outcome::ModelDown(e.message),
+        };
+        match embed(&described.caption) {
+            Ok(vector) => Outcome::Done(Written { described: Some(described), vector }),
+            Err(m) => Outcome::ModelDown(m),
+        }
+    };
+    let mut last = Instant::now();
+    let down = each_pending(waiting, control, &work, &mut |item, outcome| {
+        match outcome {
+            Outcome::Done(w) => {
+                match &w.described {
+                    Some(d) => {
+                        let model = format!("{}/{}", d.provenance.engine, d.provenance.model);
+                        let extra = smriti_core::keywords::unglued(&d.text);
+                        ix.set_text(item.asset_id, &TextRecord { caption: &d.caption, ocr_text: &d.text, text_model: &model, search_extra: &extra }, w.vector.as_deref())?;
+                        progress.text_done += 1;
+                    }
+                    None => {
+                        if let Some(v) = &w.vector {
+                            ix.set_cap_vec(item.asset_id, v)?;
+                        }
+                    }
+                }
+                if let (Some(v), Some(writer)) = (&w.vector, vectors.as_mut()) {
+                    writer.append(-1, item.asset_id, -1, v)?;
+                }
+            }
+            Outcome::BadFile(m) => {
+                ix.text_failed(item.asset_id)?;
+                progress.text_total = progress.text_total.saturating_sub(1);
+                progress.message = Some(format!("{}: {m}", item.rel_path));
             }
             Outcome::Skip | Outcome::ModelDown(_) => {}
         }

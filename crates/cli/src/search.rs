@@ -3,7 +3,7 @@ use crate::models;
 use anyhow::{Context, Result};
 use smriti_core::{FileKind, Profile, SearchResponse};
 use smriti_inference::Engine;
-use smriti_search::{Scope, Searcher};
+use smriti_search::{Scope, Searcher, Tuning};
 use smriti_store::AppStore;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -33,6 +33,12 @@ fn show(r: &SearchResponse) {
     for (i, h) in r.hits.iter().enumerate() {
         let why: Vec<String> = h.why.iter().map(|w| format!("{} #{} {:.3}{}", w.list, w.rank, w.score, w.object.as_ref().map(|o| format!(" ({o})")).unwrap_or_default())).collect();
         println!("{:>3}  {:.4}  {}  [{}]{}", i + 1, h.score, h.rel_path, why.join("; "), h.bbox.as_ref().map(|b| format!("  box {:.2},{:.2},{:.2},{:.2}", b[0], b[1], b[2], b[3])).unwrap_or_default());
+        if let Some(s) = h.why.iter().find_map(|w| w.snippet.as_ref()) {
+            println!("       matched: {}", s.replace('\u{2}', "[").replace('\u{3}', "]").replace('\n', " "));
+        }
+        if i < 5 && let Some(c) = &h.caption {
+            println!("       caption: {c}");
+        }
     }
 }
 
@@ -132,6 +138,47 @@ pub fn eval(profile: Profile, use_gpu: bool, id: &str, gold: &Path) -> Result<()
         copy.add(place(searcher.image(&engine, &scope, &again, None, 0.5, 20)?));
     }
     println!("Search by image\n  the picture itself        {}\n  a smaller, recompressed copy {}", own.line(), copy.line());
+    Ok(())
+}
+
+/// The gold set's text queries under each way of combining the three lists: the picture
+/// match alone, with the captions, with the keywords, and all three, by rank and by score.
+/// One line per combination; the choice of fusion and weights is made from this table.
+pub fn eval_text(profile: Profile, use_gpu: bool, id: &str, gold: &Path) -> Result<()> {
+    let engine = models::engine(profile, use_gpu)?;
+    let store = AppStore::open(&smriti_platform::data_dir()?)?;
+    let scope = scopes(&store, id)?;
+    let searcher = Searcher::default();
+    let gold: Vec<Vec<String>> = std::fs::read_to_string(gold)?.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()).map(|l| l.split('\t').map(str::to_owned).collect()).collect();
+    let mut rows: Vec<(String, Tuning)> = vec![("pictures alone".into(), Tuning { by_score: false, words: 1.0, caption: 0.0, keywords: 0.0 })];
+    for by_score in [false, true] {
+        let how = if by_score { "score" } else { "rank" };
+        for (caption, keywords) in [(0.5, 0.0), (1.0, 0.0), (0.0, 0.5), (0.0, 1.0), (0.3, 0.3), (0.5, 0.5), (1.0, 0.5), (0.5, 1.0), (1.0, 1.0)] {
+            rows.push((format!("{how}: captions {caption} keywords {keywords}"), Tuning { by_score, words: 1.0, caption, keywords }));
+        }
+    }
+    rows.push(("captions alone".into(), Tuning { by_score: false, words: 0.0, caption: 1.0, keywords: 0.0 }));
+    rows.push(("keywords alone".into(), Tuning { by_score: false, words: 0.0, caption: 0.0, keywords: 1.0 }));
+    println!("{:<36} {:^26} {:^26} {:^17}", "", "English", "Bengali", "text queries");
+    println!("{:<36} {:>7} {:>9} {:>6}   {:>7} {:>9} {:>6}   {:>7} {:>7}", "lists", "first", "in 10", "MRR", "first", "in 10", "MRR", "En first", "Bn first");
+    for (name, tuning) in &rows {
+        let mut scores: BTreeMap<(&str, bool), Score> = BTreeMap::new();
+        for cols in &gold {
+            anyhow::ensure!(cols.len() == 4, "a gold line needs four columns");
+            let targets: Vec<&str> = cols[1].split(',').collect();
+            for (bengali, query) in [(false, &cols[2]), (true, &cols[3])] {
+                let r = searcher.text_with(&engine, &scope, query, 100, tuning)?;
+                let rank = r.hits.iter().position(|h| targets.contains(&stem(&h.rel_path))).map(|p| p + 1);
+                scores.entry(("all", bengali)).or_default().add(rank);
+                if cols[0] == "text" {
+                    scores.entry(("text", bengali)).or_default().add(rank);
+                }
+            }
+        }
+        let cell = |kind: &str, bengali: bool| scores.get(&(kind, bengali)).map(|s| (s.top1, s.queries, s.top10 as f64 / s.queries.max(1) as f64, s.reciprocal / s.queries.max(1) as f64)).unwrap_or_default();
+        let (e, b, te, tb) = (cell("all", false), cell("all", true), cell("text", false), cell("text", true));
+        println!("{name:<36} {:>3}/{:<3} {:>9.2} {:>6.3}   {:>3}/{:<3} {:>9.2} {:>6.3}   {:>4}/{:<3} {:>4}/{:<3}", e.0, e.1, e.2, e.3, b.0, b.1, b.2, b.3, te.0, te.1, tb.0, tb.1);
+    }
     Ok(())
 }
 

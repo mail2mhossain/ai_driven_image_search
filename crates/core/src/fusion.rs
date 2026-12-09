@@ -84,6 +84,29 @@ impl Fusion for WeightedRrf {
     }
 }
 
+/// Weighted score fusion: within each list the scores are put on a scale from 1 (the best)
+/// to 0 (the last), and a picture's score is the weighted sum over the lists. Unlike rank
+/// fusion it keeps how far ahead the top of a list is.
+pub struct ScoreFusion;
+
+impl Fusion for ScoreFusion {
+    fn fuse(&self, lists: &[RankedList]) -> Vec<Fused> {
+        let mut all: HashMap<AssetKey, Fused> = HashMap::new();
+        for list in lists.iter().filter(|l| l.weight > 0.0) {
+            let (Some(top), Some(last)) = (list.entries.first().map(|e| e.score), list.entries.last().map(|e| e.score)) else { continue };
+            let span = top - last;
+            for (i, e) in list.entries.iter().enumerate() {
+                let f = all.entry(e.key).or_insert_with(|| Fused { key: e.key, score: 0.0, why: Vec::new() });
+                f.score += list.weight * if span > 0.0 { (e.score - last) / span } else { 1.0 };
+                f.why.push(Reason { list: list.name, rank: (i + 1) as u32, score: e.score, item_id: e.item_id });
+            }
+        }
+        let mut out: Vec<Fused> = all.into_values().collect();
+        out.sort_by(|a, b| b.score.total_cmp(&a.score).then(a.key.cmp(&b.key)));
+        out
+    }
+}
+
 impl Fused {
     /// The reason to show first, and whose item gives the box drawn on the result: the list
     /// the picture stood highest in.
@@ -104,6 +127,20 @@ mod tests {
     fn collapse_keeps_the_best_item_of_each_picture() {
         let out = collapse([r(1, 10, 0.2), r(2, 20, 0.5), r(1, 11, 0.9), r(3, 30, 0.1)], 2);
         assert_eq!(out, [r(1, 11, 0.9), r(2, 20, 0.5)]);
+    }
+
+    #[test]
+    fn score_fusion_keeps_the_distance() {
+        // In list a, picture 1 is far ahead; in list b, 2 is barely ahead of 1.
+        let a = RankedList { name: "a", weight: 1.0, entries: vec![r(1, 10, 0.9), r(2, 20, 0.3), r(3, 30, 0.2)] };
+        let b = RankedList { name: "b", weight: 1.0, entries: vec![r(2, 21, 0.52), r(1, 11, 0.50), r(3, 31, 0.1)] };
+        let fused = ScoreFusion.fuse(&[a, b]);
+        assert_eq!(fused.iter().map(|f| f.key.1).collect::<Vec<_>>(), [1, 2, 3]);
+        assert!((fused[0].score - (1.0 + 0.4 / 0.42)).abs() < 1e-4);
+        assert_eq!(fused[2].score, 0.0);
+        // A list of one entry gives that entry its full weight.
+        let one = ScoreFusion.fuse(&[RankedList { name: "a", weight: 0.5, entries: vec![r(7, 70, 0.1)] }]);
+        assert_eq!((one[0].key.1, one[0].score), (7, 0.5));
     }
 
     #[test]

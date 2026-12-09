@@ -22,8 +22,21 @@ export const commands = {
 	/**
 	 * Start cataloguing a folder in the background. Progress arrives on the channel about ten
 	 * times a second; the last message has the state done, cancelled or failed.
+	 * `over_limit`: the user saw that describing costs more than the spending limit and agreed.
 	 */
-	startIndexing: (id: string, onProgress: Channel<Progress_Serialize>, options?: InvokeOptions) => __TAURI_INVOKE<null>("start_indexing", { id, onProgress }, options),
+	startIndexing: (id: string, overLimit: boolean, onProgress: Channel<Progress_Serialize>, options?: InvokeOptions) => __TAURI_INVOKE<null>("start_indexing", { id, overLimit, onProgress }, options),
+	/**
+	 * How the next scan of a folder would describe its pictures: with which engine, how many
+	 * are waiting and, for an API, the cost and whether sending was confirmed.
+	 */
+	describePlan: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<DescribePlan>("describe_plan", { id }, options),
+	/** Record that this folder's pictures may (or may no longer) be sent to an API for describing. */
+	confirmSending: (id: string, confirmed: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("confirm_sending", { id, confirmed }, options),
+	/**
+	 * Forget a folder's captions and text, so the next scan writes them again with the engine
+	 * chosen now. The pictures' vectors and objects are not touched.
+	 */
+	redescribeFolder: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("redescribe_folder", { id }, options),
 	pauseIndexing: (id: string, paused: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("pause_indexing", { id, paused }, options),
 	/** Stop a run. What is already catalogued stays, and the next scan continues from there. */
 	cancelIndexing: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("cancel_indexing", { id }, options),
@@ -149,6 +162,8 @@ export type Coverage_Deserialize = {
 	total: number,
 	/**  Pictures search by image covers fully (objects recorded). */
 	with_objects: number,
+	/**  Pictures with a caption. */
+	described: number,
 	/**  Why the folder was left out of this search, if it was. */
 	excluded?: string | null,
 };
@@ -161,8 +176,31 @@ export type Coverage_Serialize = {
 	total: number,
 	/**  Pictures search by image covers fully (objects recorded). */
 	with_objects: number,
+	/**  Pictures with a caption. */
+	described: number,
 	/**  Why the folder was left out of this search, if it was. */
 	excluded: string | null,
+};
+
+/**  How a folder's pictures would be described on the next scan, for the Folders screen. */
+export type DescribePlan = {
+	/**  Describing is switched on in Settings. */
+	enabled: boolean,
+	/**  The engine and model, as Settings shows them. */
+	engine: string,
+	/**  It runs on this PC: nothing is sent and nothing is paid. */
+	local: boolean,
+	/**  The model files are installed, or the API has a key. */
+	ready: boolean,
+	/**  Pictures still without a caption. */
+	pending: number,
+	/**  For an API: sending this folder's pictures has been confirmed. */
+	confirmed: boolean,
+	/**  For an API: what describing the pending pictures would cost, from list prices. */
+	estimate_usd: number | null,
+	limit_usd: number | null,
+	/**  Who keeps what is sent and for how long, in the provider's words. */
+	retention: string,
 };
 
 /**  An object the detector found. The box is in 0..1 coordinates of the upright picture. */
@@ -273,6 +311,10 @@ export type FolderStats = {
 	with_objects: number,
 	/**  Assets that can be embedded at all (decoded, not an alias). */
 	to_embed: number,
+	/**  Assets with a caption (and their text read): what the words of a caption can find. */
+	described: number,
+	/**  Assets that can have a caption. */
+	to_describe: number,
 	/**  Files the scanner counted and did not decode, by type: "raw", "video", "heic". */
 	skipped: SkippedCount[],
 	/**  Bytes of the index directory. */
@@ -498,6 +540,9 @@ export type Progress_Deserialize = {
 	/**  Pictures whose objects are recorded. */
 	objects_done: number,
 	objects_total: number,
+	/**  Pictures with their caption and text. */
+	text_done: number,
+	text_total: number,
 };
 
 export type Progress_Serialize = {
@@ -527,6 +572,9 @@ export type Progress_Serialize = {
 	/**  Pictures whose objects are recorded. */
 	objects_done: number,
 	objects_total: number,
+	/**  Pictures with their caption and text. */
+	text_done: number,
+	text_total: number,
 };
 
 /**  The query picture of a search by image, as the window shows it. */
@@ -592,6 +640,10 @@ export type SearchHit_Deserialize = {
 	bbox?: (number | null)[] | null,
 	object?: string | null,
 	why: WhyMatched_Deserialize[],
+	/**  What the describer wrote about the picture, the text read in it, and which model did. */
+	caption?: string | null,
+	text?: string | null,
+	text_model?: string | null,
 };
 
 export type SearchHit_Serialize = {
@@ -610,6 +662,10 @@ export type SearchHit_Serialize = {
 	bbox: (number | null)[] | null,
 	object: string | null,
 	why: WhyMatched_Serialize[],
+	/**  What the describer wrote about the picture, the text read in it, and which model did. */
+	caption: string | null,
+	text: string | null,
+	text_model: string | null,
 };
 
 export type SearchResponse = SearchResponse_Serialize | SearchResponse_Deserialize;
@@ -647,6 +703,8 @@ export type Settings_Deserialize = {
 	send_query_text?: boolean,
 	/**  Keep a picture's coordinates in the index. Off: only the place name is kept. */
 	store_gps?: boolean,
+	/**  Write a caption for each picture and read the text in it when a folder is indexed. */
+	describe?: boolean,
 };
 
 export type Settings_Serialize = {
@@ -668,6 +726,8 @@ export type Settings_Serialize = {
 	send_query_text: boolean,
 	/**  Keep a picture's coordinates in the index. Off: only the place name is kept. */
 	store_gps: boolean,
+	/**  Write a caption for each picture and read the text in it when a folder is indexed. */
+	describe: boolean,
 };
 
 export type SkippedCount = {
@@ -694,7 +754,9 @@ export type Stage =
 /**  Whole-picture vectors for pictures catalogued earlier without one. */
 "vectors" | 
 /**  Objects in each picture, and the vectors that search by image needs. */
-"objects";
+"objects" | 
+/**  A caption for each picture and the text seen in it. The slow stage. */
+"text";
 
 /**  What one request used. Zero for a model on this PC. */
 export type Usage = {
@@ -723,27 +785,35 @@ export type WhyMatched = WhyMatched_Serialize | WhyMatched_Deserialize;
 /**  Why a result is in the list: where it stood in one of the lists that were combined. */
 export type WhyMatched_Deserialize = {
 	/**
-	 *  "words" (the query text against pictures), "scene" (same kind of picture) or
-	 *  "object" (the same object or place).
+	 *  "words" (the query text against pictures), "caption" (the query against what the
+	 *  captions say), "keywords" (the query's own words in a caption, in the text of a
+	 *  picture, in a file or place name), "scene" (same kind of picture) or "object" (the
+	 *  same object or place).
 	 */
 	list: string,
 	rank: number,
 	score: number | null,
 	/**  The detected object that matched, when it was not the whole picture. */
 	object?: string | null,
+	/**  For "keywords": the passage that matched, the matched words between \u{2} and \u{3}. */
+	snippet?: string | null,
 };
 
 /**  Why a result is in the list: where it stood in one of the lists that were combined. */
 export type WhyMatched_Serialize = {
 	/**
-	 *  "words" (the query text against pictures), "scene" (same kind of picture) or
-	 *  "object" (the same object or place).
+	 *  "words" (the query text against pictures), "caption" (the query against what the
+	 *  captions say), "keywords" (the query's own words in a caption, in the text of a
+	 *  picture, in a file or place name), "scene" (same kind of picture) or "object" (the
+	 *  same object or place).
 	 */
 	list: string,
 	rank: number,
 	score: number | null,
 	/**  The detected object that matched, when it was not the whole picture. */
 	object: string | null,
+	/**  For "keywords": the passage that matched, the matched words between \u{2} and \u{3}. */
+	snippet: string | null,
 };
 
 /**  The main window as the user left it. Absent on first launch: the window opens maximized. */

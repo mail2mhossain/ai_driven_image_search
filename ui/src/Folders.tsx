@@ -1,6 +1,6 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState } from "react";
-import { commands, type FileError, type FolderStats, type Folder_Serialize as Folder, type HardwareInfo_Serialize as Hardware, type Progress_Serialize as Progress } from "./bindings";
+import { commands, type DescribePlan, type FileError, type FolderStats, type Folder_Serialize as Folder, type HardwareInfo_Serialize as Hardware, type Progress_Serialize as Progress } from "./bindings";
 import { active, bytes, count, skippedLabel, when } from "./format";
 
 type Props = {
@@ -10,7 +10,7 @@ type Props = {
   versions: Record<string, number>;
   onChanged: () => void;
   onSelect: (id: string) => void;
-  onScan: (id: string) => void;
+  onScan: (id: string, overLimit?: boolean) => void;
   onProblem: (message: string) => void;
 };
 
@@ -64,11 +64,15 @@ function FolderCard({ folder, hardware, selected, progress, versions, onChanged,
   const [errors, setErrors] = useState<FileError[] | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [plan, setPlan] = useState<DescribePlan | null>(null);
+  const [again, setAgain] = useState(false);
+  const [tick, setTick] = useState(0);
 
   useEffect(() => {
     commands.folderStats(folder.id).then(setStats).catch(() => setStats(null));
+    commands.describePlan(folder.id).then(setPlan).catch(() => setPlan(null));
     setErrors(null);
-  }, [folder.id, version]);
+  }, [folder.id, version, tick]);
 
   const act = (job: Promise<unknown>) => job.then(onChanged).catch((e) => onProblem(String(e)));
   const relocate = async () => {
@@ -77,12 +81,17 @@ function FolderCard({ folder, hardware, selected, progress, versions, onChanged,
   };
 
   const button = "rounded-md border border-line px-3 py-1.5 hover:bg-ink/5 disabled:opacity-40";
-  const [stageDone, stageTotal] = !p ? [0, 0] : p.stage === "vectors" ? [p.vectors_done, p.vectors_total] : p.stage === "objects" ? [p.objects_done, p.objects_total] : [p.done, p.found];
+  const [stageDone, stageTotal] = !p ? [0, 0] : p.stage === "vectors" ? [p.vectors_done, p.vectors_total] : p.stage === "objects" ? [p.objects_done, p.objects_total] : p.stage === "text" ? [p.text_done, p.text_total] : [p.done, p.found];
   const percent = stageTotal > 0 ? Math.min(100, (100 * stageDone) / stageTotal) : 0;
   const stageText = (q: Progress) =>
     q.stage === "vectors"
       ? `Preparing pictures for search by text: ${count(q.vectors_done)} of ${count(q.vectors_total)}. Search already covers the ones done.`
-      : `Finding the objects in each picture, for search by image: ${count(q.objects_done)} of ${count(q.objects_total)}`;
+      : q.stage === "text"
+        ? `Describing each picture and reading the text in it: ${count(q.text_done)} of ${count(q.text_total)}. Search already works; this adds to it.`
+        : `Finding the objects in each picture, for search by image: ${count(q.objects_done)} of ${count(q.objects_total)}`;
+  const usd = (v: number | null) => `$${(v ?? 0) < 0.01 ? (v ?? 0).toFixed(4) : (v ?? 0).toFixed(2)}`;
+  const waiting = plan && plan.enabled && plan.pending > 0 && !busy && !folder.missing ? plan : null;
+  const over = (plan?.estimate_usd ?? 0) > (plan?.limit_usd ?? 0);
 
   return (
     <section className="rounded-lg border border-line bg-panel p-4">
@@ -108,7 +117,7 @@ function FolderCard({ folder, hardware, selected, progress, versions, onChanged,
           <p className="mt-3 text-soft">
             <b className="font-semibold text-ink">{count(stats.assets)}</b> pictures in {count(stats.files)} files
             {stats.aliases > 0 && <> · {count(stats.aliases)} near-duplicates</>}
-            {stats.to_embed > 0 && <> · {stats.embedded >= stats.to_embed ? "all searchable" : `${count(stats.embedded)} searchable`}{stats.with_objects < stats.to_embed ? `, objects in ${count(stats.with_objects)}` : ""}</>} · index {bytes(stats.index_bytes)} · last scanned {when(folder.last_indexed_at)}
+            {stats.to_embed > 0 && <> · {stats.embedded >= stats.to_embed ? "all searchable" : `${count(stats.embedded)} searchable`}{stats.with_objects < stats.to_embed ? `, objects in ${count(stats.with_objects)}` : ""}{stats.described > 0 ? `, ${stats.described >= stats.to_describe ? "all" : count(stats.described)} described` : ""}</>} · index {bytes(stats.index_bytes)} · last scanned {when(folder.last_indexed_at)}
           </p>
         )
       )}
@@ -137,6 +146,34 @@ function FolderCard({ folder, hardware, selected, progress, versions, onChanged,
         </div>
       )}
 
+      {waiting && waiting.local && (
+        <p className={`mt-2 ${waiting.ready ? "text-soft" : "text-warn"}`}>
+          {count(waiting.pending)} {waiting.pending === 1 ? "picture has" : "pictures have"} no description yet.{" "}
+          {waiting.ready ? "Scan now writes them, on this PC." : "The describing models are not downloaded yet: see Settings, Models."}
+        </p>
+      )}
+      {waiting && !waiting.local && (
+        <div className="mt-3 rounded-md border border-line p-3">
+          <p>
+            {count(waiting.pending)} {waiting.pending === 1 ? "picture is" : "pictures are"} waiting to be described by <b className="font-semibold">{waiting.engine}</b>. A small copy of each picture is sent to that API, once. Estimated cost{" "}
+            <b className="font-semibold">{usd(waiting.estimate_usd)}</b>
+            {over ? `, which is over the spending limit of ${usd(waiting.limit_usd)} set in Settings` : ""}.
+          </p>
+          {waiting.retention && <p className="mt-1 text-soft">{waiting.retention}</p>}
+          {!waiting.ready && <p className="mt-1 text-warn">No key is saved for this API: see Settings, API keys.</p>}
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button className={`${button} ${waiting.ready ? "border-accent text-accent" : ""}`} disabled={!waiting.ready} onClick={() => act(commands.confirmSending(folder.id, true).then(() => onScan(folder.id, over)))}>
+              {waiting.confirmed ? (over ? "Describe, over the limit" : "Describe now") : over ? "Send and describe, over the limit" : "Send and describe"}
+            </button>
+            {waiting.confirmed && (
+              <button className={button} onClick={() => act(commands.confirmSending(folder.id, false).then(() => setTick((t) => t + 1)))}>
+                Do not send this folder
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       <div className="mt-3 flex flex-wrap items-center gap-2">
         {busy ? (
           <>
@@ -159,6 +196,33 @@ function FolderCard({ folder, hardware, selected, progress, versions, onChanged,
           <button className={button} onClick={() => (errors ? setErrors(null) : commands.folderErrors(folder.id).then(setErrors))}>
             {errors ? "Hide" : "Show"} {count(stats.errors)} unreadable {stats.errors === 1 ? "file" : "files"}
           </button>
+        )}
+        {plan?.enabled && stats && stats.described > 0 && !busy && !again && (
+          <button className={button} onClick={() => setAgain(true)}>
+            Describe again…
+          </button>
+        )}
+        {again && (
+          <span className="flex items-center gap-2">
+            Forget this folder's descriptions and write them again with {plan?.engine}?
+            <button
+              className={button}
+              onClick={() => {
+                setAgain(false);
+                act(
+                  commands.redescribeFolder(folder.id).then(() => {
+                    setTick((t) => t + 1);
+                    if (plan?.local) onScan(folder.id);
+                  }),
+                );
+              }}
+            >
+              Describe again
+            </button>
+            <button className={button} onClick={() => setAgain(false)}>
+              Keep
+            </button>
+          </span>
         )}
         <div className="flex-1" />
         {confirming ? (
