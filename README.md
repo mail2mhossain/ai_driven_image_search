@@ -3,10 +3,11 @@
 AI-driven image search for your own photo folders, as a desktop app. Everything runs on your
 PC by default: no account, no server, no photos uploaded.
 
-Smriti is being built by KorpusTech in Rust and Tauri 2. **It cannot search yet.** The app
-so far (Phase 1) adds folders, catalogues their pictures and shows them in a gallery; the
-models and both searches come in Phase 2. The repository also holds the design, the plan and
-the Phase 0 experiments that test the design on real hardware.
+Smriti is being built by KorpusTech in Rust and Tauri 2. The app so far (Phases 1 and 2) adds
+folders, indexes their pictures with models that run inside the app, and searches them by
+text, in English or Bengali, and by image. Captions, text inside pictures, the optional API
+engines and the installer's finishing come in later phases. The repository also holds the
+design, the plan and the Phase 0 experiments that test the design on real hardware.
 
 ## What it will do
 
@@ -44,7 +45,8 @@ The full design is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | 0, part A | Run every default model from Rust, measure speed and correctness | Done, apart from real iPhone HEIC files |
 | 0, part B | Optional in-app language model, Bengali translation and text reading, API checks | Local tests done; API check and real-photo tests open |
 | 1 | App skeleton, folder indexes, scanner, gallery | Done, apart from tests on a real photo folder |
-| 2 to 9 | Models, search, settings, packaging | Not started |
+| 2 | Local models in the app, indexing with them, search by text and by image | Done on the test sets; a real photo folder and the model download from the server are untested |
+| 3 to 9 | Captions, text in pictures, API engines, settings, packaging | Not started |
 
 - [docs/PLAN.md](docs/PLAN.md): the phase-by-phase plan.
 - [docs/PHASE0_RESULTS.md](docs/PHASE0_RESULTS.md): what was measured, including what failed.
@@ -67,8 +69,9 @@ crates/           the application's libraries
   core/           pure types and rules, no I/O
   platform/       what differs between Windows and macOS: data folder, system codecs, graphics cards
   store/          app.db (folder registry) and one index.db per folder
-  pipeline/       scan, guard, decode, thumbnail, write
-  inference/      ONNX Runtime (so far: the start-up check)
+  pipeline/       scan, guard, decode, thumbnail, vectors, objects, write
+  inference/      ONNX Runtime: the model threads, self-test, model files and their download
+  search/         search by text and by image over one or several folders
   providers/      API clients (empty until Phase 3)
   cli/            smriti-cli: the same store and pipeline without a window
 src-tauri/        the Tauri 2 app: state, commands, window
@@ -106,6 +109,11 @@ On a Windows PC with Rust (stable), Node.js and the Tauri CLI (`cargo install ta
 `ui/src/bindings.ts` after a command or a type changes. `target/release/smriti-cli` catalogues
 a folder without the window; run it with no arguments for its commands. Both keep their data
 in `%LOCALAPPDATA%\com.korpustech.smriti`, or in `SMRITI_DATA_DIR` when that is set.
+
+The model files (2.6 GB for the standard profile, 1.1 GB for the light one) are not in the repository or the
+installer: the app downloads the ones listed in `models.toml` on first use and checks each
+against its SHA-256. `SMRITI_MODELS_DIR` points the app and the CLI at a folder that already
+holds them. `smriti-cli eval <folder id>` runs the gold set in `eval/gold.tsv`.
 
 ## Running the spikes
 

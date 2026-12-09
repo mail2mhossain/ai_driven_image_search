@@ -192,6 +192,7 @@ ai_driven_image_search/
 │  ├─ core/                   # pure: domain types, config, fusion, collapse, query parsing
 │  ├─ platform/               # what differs by OS: data folder, system codecs, graphics cards, key storage
 │  ├─ inference/              # ort sessions, pre/post-processing, model registry + download
+│  ├─ search/                 # search by text and by image over one or several folder indexes
 │  ├─ providers/              # engine registry, settings routing, Anthropic / Gemini / OpenAI clients, keys
 │  ├─ store/                  # SQLite schema/migrations, vector index, thumbnails
 │  ├─ pipeline/               # indexing stages, search-by-image, search-by-text
@@ -419,6 +420,16 @@ stays on the CPU and a search never has to swap models on the GPU while indexing
 
 ### The inference actor
 
+As built in Phase 2 there are two such threads, each the only owner of its sessions: one for
+the three picture models, one for the query encoder. The query encoder runs on the processor
+(Phase 0: its DirectML session is slower and takes card memory the picture models need), so a
+text query never waits behind a picture being indexed on the card. Each thread has a search
+queue, always served first, and a bounded indexing queue. A model is loaded at first use and
+checked once per PC and device against a bundled reference output (`selftest.json`, cosine
+≥ 0.998); a model that fails on the card runs on the processor, and the result is remembered.
+
+The design as first drawn, with one thread:
+
 All GPU sessions are owned by **one dedicated thread**. Other code sends it jobs over a channel:
 
 ```mermaid
@@ -539,9 +550,9 @@ Design points:
 - **`assets_fts`** gives exact keyword search over caption, OCR text, object classes, file name and
   place. User input is sanitised before it reaches FTS5 so it cannot inject query operators.
 - **`spaces`** records which model and preprocessing produced each vector column.
-- **Vector precision.** `index.db` keeps the vectors as written by the model (f32) and is the
-  source of truth; the memory-mapped cache files hold the f16 copy that search uses. Storing f16
-  in the database as well would halve its size and is decided in Phase 0 with the recall check.
+- **Vector precision.** Vectors are f16 everywhere: in `index.db`, which is the source of truth,
+  and in the memory-mapped cache files search reads. Phase 0 found no recall loss from f16, and
+  it halves both.
 - **GPS storage** has an opt-out setting. Reverse geocoding is offline, from a bundled GeoNames table.
 - **Thumbnails** are 512 px on the long edge, stored in the folder's index directory, outside the DB.
 
@@ -549,11 +560,15 @@ Design points:
 
 ```rust
 pub trait VectorIndex {
-    fn upsert(&mut self, id: i64, vec: &[f32]);
-    fn remove(&mut self, id: i64);
-    fn search(&self, query: &[f32], k: usize, allowed: Option<&RoaringBitmap>) -> Vec<Hit>; // Hit { id, score }
+    fn len(&self) -> usize;
+    /// The k best rows whose asset is in `allowed`. Hit { item_id, asset_id, obj_idx, score }
+    fn search(&self, query: &[f32], k: usize, allowed: Option<&RoaringBitmap>) -> Vec<Hit>;
 }
 ```
+
+As built in Phase 2 (`crates/store/src/vectors.rs`): the trait only reads. Writing goes through
+the database first and then to the cache file, and a deleted file is not removed from the
+cache: its asset is simply absent from the `allowed` set of present assets.
 
 Each folder has three spaces, each one contiguous matrix searched exactly with a `rayon`
 dot product: `sem` and `inst` over items, `cap` over assets. Only the selected folders are loaded;
@@ -570,9 +585,18 @@ Disk use for a 50,000-photo folder, by the same arithmetic: about 2.7 GB of vect
 about 1.5 GB of cache files and 1 to 2 GB of thumbnails, so roughly 5 to 6 GB in the app data
 directory. The Folders screen shows each index's size.
 
-The cache is written in segments: vectors from an indexing run in progress go to a new segment
-that search also scans, so a folder is searchable while it is being indexed. Segments are merged
-when the run ends.
+As built, a space's cache is one append-only file, `cache/<space>.<generation>.vec`: a 16-byte
+header, then one record per vector (item id, asset id, object number, the f16 numbers). An
+indexing run appends to it after each database commit, and a search maps the file again when it
+has grown, so a folder is searchable while it is being indexed, with no segments to merge. The
+generation number is in the index's `meta` table. When the file's row count disagrees with the
+database (a crash between commit and append, a deleted cache), whoever holds the folder's writer
+lock rebuilds it under the next generation number, so a reader that still maps the old file is
+never cut off.
+
+Measured on the development laptop (`cli bench-vectors`, i7-11800H, AVX2 + F16C, 16 threads):
+200,000 vectors of 1152 numbers (a 50,000-photo folder at four vectors a photo, 464 MB) are
+searched in 50 ms; 450,000 (the cap of eight objects on every photo, 1.04 GB) in 116 ms.
 
 A query scans one space at a time. A published measurement on an 8 GB M1 gives 41–89 ms for
 500,000 × 960-d vectors, so scan time should stay interactive well past 50 k photos; `cli bench`

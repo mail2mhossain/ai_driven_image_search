@@ -1,0 +1,377 @@
+//! The threads that own the model sessions. Other code sends them jobs; a search job is
+//! taken before an indexing job, so the window stays quick while a folder is being indexed.
+use crate::manifest::{Manifest, installed};
+use crate::models::{Detector, Model, Text, Vision};
+use crate::{Device, Runtime, cosine};
+use anyhow::{Context, Result, bail};
+use crossbeam_channel::{Receiver, Sender, TryRecvError, bounded, select, unbounded};
+use smriti_core::{Detection, EngineModel, Profile};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+/// A model's answer to the fixed test input must be this close to the reference. Correct
+/// combinations measured 0.9999 or more in Phase 0; the wrong ones 0.98 or less.
+const SELF_TEST_COSINE: f32 = 0.998;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Kind {
+    Detector,
+    /// DINOv2: the same object or place.
+    Inst,
+    /// SigLIP 2's image tower.
+    SemImage,
+    /// SigLIP 2's text tower.
+    SemText,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 4] = [Kind::SemImage, Kind::SemText, Kind::Detector, Kind::Inst];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Kind::Detector => "detector",
+            Kind::Inst => "inst",
+            Kind::SemImage => "sem-image",
+            Kind::SemText => "sem-text",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Kind::Detector => "Object detector (RF-DETR)",
+            Kind::Inst => "Same-object encoder (DINOv2)",
+            Kind::SemImage => "Picture encoder (SigLIP 2)",
+            Kind::SemText => "Query encoder (SigLIP 2)",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Priority {
+    Search,
+    Indexing,
+}
+
+#[derive(Clone)]
+pub struct EngineConfig {
+    pub runtime_library: PathBuf,
+    pub models_dir: PathBuf,
+    pub profile: Profile,
+    /// Graphics use is on Auto and the start-up check found a usable card.
+    pub use_gpu: bool,
+    /// Name of the graphics card: a self-test result holds for one card.
+    pub adapter: String,
+    /// Where self-test results are kept between runs.
+    pub self_test_file: PathBuf,
+}
+
+type Reply<T> = Sender<Result<T>>;
+
+enum Job {
+    Sem(Vec<u8>, Reply<Vec<f32>>),
+    Inst(Vec<u8>, Reply<Vec<f32>>),
+    Detect(Vec<u8>, Reply<Vec<Detection>>),
+    Text(String, Reply<Vec<f32>>),
+    Load(Kind, Reply<()>),
+    /// The model's answer to the test input, from the processor: what references are made of.
+    Reference(Kind, Reply<Vec<f32>>),
+    Unload(Reply<()>),
+}
+
+struct Queue {
+    search: Sender<Job>,
+    indexing: Sender<Job>,
+}
+
+#[derive(Clone)]
+pub struct Engine {
+    pictures: Arc<Queue>,
+    text: Arc<Queue>,
+    shared: Arc<Shared>,
+}
+
+struct Shared {
+    config: EngineConfig,
+    status: Mutex<HashMap<Kind, EngineModel>>,
+    /// "<sha256>|<device>|<card>" -> passed.
+    self_tests: Mutex<HashMap<String, bool>>,
+}
+
+impl Engine {
+    pub fn start(config: EngineConfig) -> Engine {
+        let self_tests = std::fs::read_to_string(&config.self_test_file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let shared = Arc::new(Shared { config, status: Mutex::new(HashMap::new()), self_tests: Mutex::new(self_tests) });
+        let spawn = |name: &str| {
+            let (search, search_rx) = unbounded();
+            // Bounded: indexing threads wait here instead of piling pictures up in memory.
+            let (indexing, indexing_rx) = bounded(4);
+            let shared = shared.clone();
+            std::thread::Builder::new().name(name.into()).spawn(move || Worker { shared, models: HashMap::new(), failed: HashMap::new() }.run(search_rx, indexing_rx)).expect("start an inference thread");
+            Arc::new(Queue { search, indexing })
+        };
+        Engine { pictures: spawn("smriti-pictures"), text: spawn("smriti-text"), shared }
+    }
+
+    pub fn config(&self) -> &EngineConfig {
+        &self.shared.config
+    }
+
+    fn ask<T>(&self, queue: &Queue, priority: Priority, job: impl FnOnce(Reply<T>) -> Job) -> Result<T> {
+        let (tx, rx) = bounded(1);
+        let sender = if priority == Priority::Search { &queue.search } else { &queue.indexing };
+        sender.send(job(tx)).ok().context("the inference thread has stopped")?;
+        rx.recv().ok().context("the inference thread has stopped")?
+    }
+
+    /// A 256 x 256 RGB picture (see `prep::sem`) to its SigLIP 2 vector.
+    pub fn embed_image(&self, priority: Priority, rgb: Vec<u8>) -> Result<Vec<f32>> {
+        self.ask(&self.pictures, priority, |r| Job::Sem(rgb, r))
+    }
+
+    /// A 224 x 224 RGB picture (see `prep::inst`) to its DINOv2 vector.
+    pub fn embed_instance(&self, priority: Priority, rgb: Vec<u8>) -> Result<Vec<f32>> {
+        self.ask(&self.pictures, priority, |r| Job::Inst(rgb, r))
+    }
+
+    /// A 512 x 512 RGB picture (see `prep::detector`) to the objects in it.
+    pub fn detect(&self, priority: Priority, rgb: Vec<u8>) -> Result<Vec<Detection>> {
+        self.ask(&self.pictures, priority, |r| Job::Detect(rgb, r))
+    }
+
+    /// A query to its SigLIP 2 vector. The text is lower-cased and trimmed here.
+    pub fn embed_text(&self, text: &str) -> Result<Vec<f32>> {
+        self.ask(&self.text, Priority::Search, |r| Job::Text(crate::normalise_query(text), r))
+    }
+
+    fn queue(&self, kind: Kind) -> &Queue {
+        if kind == Kind::SemText { &self.text } else { &self.pictures }
+    }
+
+    /// Load a model now instead of at its first use.
+    pub fn load(&self, kind: Kind) -> Result<()> {
+        self.ask(self.queue(kind), Priority::Search, |r| Job::Load(kind, r))
+    }
+
+    /// Start loading a model without waiting for it.
+    pub fn preload(&self, kind: Kind) {
+        let (tx, _) = bounded(1);
+        let _ = self.queue(kind).search.send(Job::Load(kind, tx));
+    }
+
+    pub fn reference(&self, kind: Kind) -> Result<Vec<f32>> {
+        self.ask(self.queue(kind), Priority::Search, |r| Job::Reference(kind, r))
+    }
+
+    /// Close every session, giving the card's memory back.
+    pub fn unload(&self) {
+        for queue in [&self.pictures, &self.text] {
+            let _ = self.ask(queue, Priority::Search, Job::Unload);
+        }
+    }
+
+    pub fn files_installed(&self, kinds: &[Kind]) -> bool {
+        let c = &self.shared.config;
+        let manifest = Manifest::bundled();
+        kinds.iter().all(|k| {
+            let needs_tokenizer = *k == Kind::SemText;
+            manifest.file(k.id(), c.profile).is_ok_and(|f| installed(&c.models_dir, f)) && (!needs_tokenizer || manifest.file("sem-tokenizer", c.profile).is_ok_and(|f| installed(&c.models_dir, f)))
+        })
+    }
+
+    /// What identifies the vectors a model writes: its file and the input recipe. Two indexes
+    /// can be searched together only when these agree.
+    pub fn space_tag(&self, kind: Kind) -> Result<String> {
+        let file = Manifest::bundled().file(kind.id(), self.shared.config.profile)?;
+        Ok(format!("{}:{}", &file.sha256[..16], if kind == Kind::Inst { "crop224" } else { "squash256" }))
+    }
+
+    /// Numbers in a vector of this model, for the profile in use.
+    pub fn dim(&self, kind: Kind) -> usize {
+        match (kind, self.shared.config.profile) {
+            (Kind::SemImage | Kind::SemText, Profile::Standard) => 1152,
+            _ => 768,
+        }
+    }
+
+    /// One line per model for Settings: loaded or not, on what, and the self-test.
+    pub fn status(&self) -> Vec<EngineModel> {
+        let known = self.shared.status.lock().unwrap();
+        Kind::ALL
+            .iter()
+            .map(|k| {
+                known.get(k).cloned().unwrap_or_else(|| EngineModel {
+                    name: k.label().to_owned(),
+                    state: if self.files_installed(&[*k]) { "not loaded" } else { "not downloaded" }.to_owned(),
+                    device: None,
+                    self_test: None,
+                    note: None,
+                })
+            })
+            .collect()
+    }
+}
+
+struct Worker {
+    shared: Arc<Shared>,
+    models: HashMap<Kind, Model>,
+    /// Models that failed to load: not tried again on every picture.
+    failed: HashMap<Kind, String>,
+}
+
+impl Worker {
+    fn run(mut self, search: Receiver<Job>, indexing: Receiver<Job>) {
+        loop {
+            let job = match search.try_recv() {
+                Ok(job) => job,
+                Err(TryRecvError::Disconnected) => return,
+                Err(TryRecvError::Empty) => select! {
+                    recv(search) -> job => match job { Ok(job) => job, Err(_) => return },
+                    recv(indexing) -> job => match job { Ok(job) => job, Err(_) => return },
+                },
+            };
+            match job {
+                Job::Sem(rgb, reply) => drop(reply.send(self.vision(Kind::SemImage, &rgb))),
+                Job::Inst(rgb, reply) => drop(reply.send(self.vision(Kind::Inst, &rgb))),
+                Job::Detect(rgb, reply) => drop(reply.send(self.model(Kind::Detector).and_then(|m| match m {
+                    Model::Detector(d) => d.detect(&rgb),
+                    _ => bail!("not a detector"),
+                }))),
+                Job::Text(text, reply) => drop(reply.send(self.model(Kind::SemText).and_then(|m| match m {
+                    Model::Text(t) => t.embed(&text),
+                    _ => bail!("not a text model"),
+                }))),
+                Job::Load(kind, reply) => drop(reply.send(self.model(kind).map(|_| ()))),
+                Job::Reference(kind, reply) => drop(reply.send(self.open(kind, Device::Cpu).and_then(|mut m| m.signature()))),
+                Job::Unload(reply) => {
+                    self.models.clear();
+                    self.failed.clear();
+                    self.shared.status.lock().unwrap().retain(|k, _| !self.handles(*k));
+                    drop(reply.send(Ok(())));
+                }
+            }
+        }
+    }
+
+    fn handles(&self, kind: Kind) -> bool {
+        (kind == Kind::SemText) == (std::thread::current().name() == Some("smriti-text"))
+    }
+
+    fn vision(&mut self, kind: Kind, rgb: &[u8]) -> Result<Vec<f32>> {
+        match self.model(kind)? {
+            Model::Vision(v) => v.embed(rgb),
+            _ => bail!("not a picture encoder"),
+        }
+    }
+
+    fn runtime(&self) -> Result<&'static Runtime> {
+        crate::runtime(&self.shared.config.runtime_library)
+    }
+
+    fn open(&self, kind: Kind, device: Device) -> Result<Model> {
+        let c = &self.shared.config;
+        let file = Manifest::bundled().file(kind.id(), c.profile)?;
+        anyhow::ensure!(installed(&c.models_dir, file), "The model files are not downloaded yet.");
+        let (rt, path) = (self.runtime()?, c.models_dir.join(&file.local));
+        Ok(match kind {
+            Kind::SemImage => Model::Vision(Vision::sem(rt, &path, device)?),
+            Kind::Inst => Model::Vision(Vision::inst(rt, &path, device)?),
+            Kind::Detector => Model::Detector(Detector::open(rt, &path, device)?),
+            Kind::SemText => {
+                let tokenizer = Manifest::bundled().file("sem-tokenizer", c.profile)?;
+                anyhow::ensure!(installed(&c.models_dir, tokenizer), "The model files are not downloaded yet.");
+                Model::Text(Text::open(rt, &path, &c.models_dir.join(&tokenizer.local), device)?)
+            }
+        })
+    }
+
+    fn set_status(&self, kind: Kind, state: &str, device: Option<Device>, self_test: Option<bool>, note: Option<String>) {
+        self.shared.status.lock().unwrap().insert(kind, EngineModel { name: kind.label().to_owned(), state: state.to_owned(), device: device.map(|d| d.name().to_owned()), self_test, note });
+    }
+
+    /// The model, loaded on first use. A model that prefers the graphics card is tried there
+    /// first; if it fails to load there, or loads and fails the self-test, the processor
+    /// takes over and Settings says so.
+    fn model(&mut self, kind: Kind) -> Result<&mut Model> {
+        if let Some(message) = self.failed.get(&kind) {
+            bail!("{message}");
+        }
+        if !self.models.contains_key(&kind) {
+            self.set_status(kind, "loading", None, None, None);
+            match self.load(kind) {
+                Ok((model, device, checked, note)) => {
+                    self.set_status(kind, "ready", Some(device), checked, note);
+                    self.models.insert(kind, model);
+                }
+                Err(e) => {
+                    self.set_status(kind, "failed", None, None, Some(format!("{e:#}")));
+                    self.failed.insert(kind, format!("{e:#}"));
+                    return Err(e);
+                }
+            }
+        }
+        Ok(self.models.get_mut(&kind).expect("just loaded"))
+    }
+
+    fn load(&mut self, kind: Kind) -> Result<(Model, Device, Option<bool>, Option<String>)> {
+        let c = self.shared.config.clone();
+        let file = Manifest::bundled().file(kind.id(), c.profile)?;
+        let reference = references().get(&file.sha256);
+        let devices: &[Device] = if c.use_gpu && file.prefers_gpu() && self.runtime()?.gpu_provider { &[Device::Gpu, Device::Cpu] } else { &[Device::Cpu] };
+        let mut note = None;
+        for &device in devices {
+            let last = device == Device::Cpu;
+            let key = format!("{}|{}|{}", file.sha256, device.name(), if last { "" } else { c.adapter.as_str() });
+            let known = self.shared.self_tests.lock().unwrap().get(&key).copied();
+            if known == Some(false) && !last {
+                note = Some("The self-test failed on the graphics card earlier, so this model runs on the processor.".to_owned());
+                continue;
+            }
+            let mut model = match self.open(kind, device) {
+                Ok(m) => m,
+                Err(e) if !last => {
+                    note = Some(format!("Could not load on the graphics card ({e:#}); running on the processor."));
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
+            let passed = match (known, reference) {
+                (Some(true), _) => Some(true),
+                (_, None) => None,
+                (_, Some(expected)) => {
+                    // SMRITI_FAIL_GPU_SELFTEST=<model id> makes that model fail on the graphics
+                    // card: the way to see the fallback work on a PC where nothing is wrong.
+                    let forced = !last && std::env::var("SMRITI_FAIL_GPU_SELFTEST").is_ok_and(|v| v == kind.id());
+                    let similarity = if forced { 0.0 } else { model.signature().map(|got| cosine(&got, expected)).unwrap_or(0.0) };
+                    let passed = similarity >= SELF_TEST_COSINE;
+                    self.record(key, passed);
+                    if !passed {
+                        if last {
+                            bail!("{} failed its self-test on the processor (similarity {similarity:.4}). The model file may be damaged; download it again.", kind.label());
+                        }
+                        note = Some(format!("The self-test failed on the graphics card (similarity {similarity:.4}), so this model runs on the processor."));
+                        continue;
+                    }
+                    Some(true)
+                }
+            };
+            return Ok((model, device, passed, note));
+        }
+        bail!("{} could not be loaded", kind.label())
+    }
+
+    fn record(&self, key: String, passed: bool) {
+        let mut all = self.shared.self_tests.lock().unwrap();
+        all.insert(key, passed);
+        if let Ok(text) = serde_json::to_string_pretty(&*all) {
+            let _ = std::fs::write(&self.shared.config.self_test_file, text);
+        }
+    }
+}
+
+/// Reference answers by model file checksum, written by `smriti-cli selftest --write` from
+/// runs on the processor.
+fn references() -> &'static HashMap<String, Vec<f32>> {
+    static REFERENCES: std::sync::OnceLock<HashMap<String, Vec<f32>>> = std::sync::OnceLock::new();
+    REFERENCES.get_or_init(|| serde_json::from_str(include_str!("../selftest.json")).unwrap_or_default())
+}

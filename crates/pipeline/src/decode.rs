@@ -19,8 +19,11 @@ pub struct Decoded {
     pub gps: Option<(f64, f64, Option<f64>)>,
     pub thumb_jpeg: Vec<u8>,
     pub phash: u64,
+    /// 256 x 256 RGB for SigLIP 2, upright, when asked for.
+    pub sem_pixels: Option<Vec<u8>>,
 }
 
+#[derive(Debug)]
 pub enum DecodeError {
     /// The operating system lacks the codec: nothing is recorded, so a later scan tries again.
     CodecMissing,
@@ -36,8 +39,8 @@ struct ExifFacts {
     gps: Option<(f64, f64, Option<f64>)>,
 }
 
-pub fn decode(bytes: &[u8], path: &Path, kind: FileKind) -> Result<Decoded, DecodeError> {
-    let facts = read_exif(bytes);
+/// The stored pixels of a file, and how to turn them upright.
+fn load(bytes: &[u8], path: &Path, kind: FileKind, facts: &ExifFacts) -> Result<(RgbImage, u8, bool), DecodeError> {
     let fail = |e: image::ImageError| DecodeError::Failed(e.to_string());
     let (full, upright_already) = match kind {
         FileKind::Heic => match smriti_platform::decode_with_system_codec(path) {
@@ -54,27 +57,49 @@ pub fn decode(bytes: &[u8], path: &Path, kind: FileKind) -> Result<Decoded, Deco
     if full.width() == 0 || full.height() == 0 {
         return Err(DecodeError::Failed("the image is empty".into()));
     }
+    // The system codec hands HEIC back upright; applying the flag again would turn it twice.
+    let (turns, mirror) = if upright_already { (0, false) } else { orientation_steps(facts.orientation.unwrap_or(1)) };
+    Ok((full, turns, mirror))
+}
+
+fn turn(img: RgbImage, turns: u8, mirror: bool) -> RgbImage {
+    let img = if mirror { image::imageops::flip_horizontal(&img) } else { img };
+    match turns {
+        1 => image::imageops::rotate90(&img),
+        2 => image::imageops::rotate180(&img),
+        3 => image::imageops::rotate270(&img),
+        _ => img,
+    }
+}
+
+/// The whole picture, upright, at full size: what the detector and the crops are made from.
+pub fn upright(bytes: &[u8], path: &Path, kind: FileKind) -> Result<RgbImage, DecodeError> {
+    let (full, turns, mirror) = load(bytes, path, kind, &read_exif(bytes))?;
+    Ok(turn(full, turns, mirror))
+}
+
+/// Decode a file once and take from that one decode everything the catalogue needs. With
+/// `for_model`, also the 256 x 256 pixels SigLIP 2 reads: they come from the decoded picture
+/// and never from the saved thumbnail, whose JPEG compression moves the vector.
+pub fn decode(bytes: &[u8], path: &Path, kind: FileKind, for_model: bool) -> Result<Decoded, DecodeError> {
+    let facts = read_exif(bytes);
+    let fail = |e: image::ImageError| DecodeError::Failed(e.to_string());
+    let (full, turns, mirror) = load(bytes, path, kind, &facts)?;
 
     let scale = (THUMB_EDGE as f64 / full.width().max(full.height()) as f64).min(1.0);
     let (tw, th) = (((full.width() as f64 * scale).round() as u32).max(1), ((full.height() as f64 * scale).round() as u32).max(1));
-    let mut thumb = resize(&full, tw, th, fr::FilterType::Lanczos3).map_err(DecodeError::Failed)?;
-    // The system codec hands HEIC back upright; applying the flag again would turn it twice.
-    let (turns, mirror) = if upright_already { (0, false) } else { orientation_steps(facts.orientation.unwrap_or(1)) };
-    if mirror {
-        thumb = image::imageops::flip_horizontal(&thumb);
-    }
-    thumb = match turns {
-        1 => image::imageops::rotate90(&thumb),
-        2 => image::imageops::rotate180(&thumb),
-        3 => image::imageops::rotate270(&thumb),
-        _ => thumb,
-    };
+    let thumb = turn(resize(&full, tw, th, fr::FilterType::Lanczos3).map_err(DecodeError::Failed)?, turns, mirror);
     let (width, height) = if turns % 2 == 1 { (full.height(), full.width()) } else { (full.width(), full.height()) };
+    // Squeezing to a square and then turning gives the same pixels as turning first.
+    let sem_pixels = for_model.then(|| {
+        let side = smriti_inference::prep::SEM_SIZE;
+        turn(RgbImage::from_raw(side, side, smriti_inference::prep::sem(&full)).expect("a square of the model's size"), turns, mirror).into_raw()
+    });
 
     let mut thumb_jpeg = Vec::with_capacity(48 * 1024);
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut thumb_jpeg, THUMB_QUALITY).encode_image(&thumb).map_err(fail)?;
     let phash = perceptual_hash(&thumb).map_err(DecodeError::Failed)?;
-    Ok(Decoded { width, height, orientation: facts.orientation, taken_at: facts.taken_at, camera_make: facts.make, camera_model: facts.model, gps: facts.gps, thumb_jpeg, phash })
+    Ok(Decoded { width, height, orientation: facts.orientation, taken_at: facts.taken_at, camera_make: facts.make, camera_model: facts.model, gps: facts.gps, thumb_jpeg, phash, sem_pixels })
 }
 
 fn resize(src: &RgbImage, w: u32, h: u32, filter: fr::FilterType) -> Result<RgbImage, String> {

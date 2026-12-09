@@ -10,6 +10,10 @@ serde_json.workspace = true
 blake3.workspace = true
 smriti-core.workspace = true
 smriti-platform.workspace = true
+half = "2"
+memmap2 = "0.9"
+rayon = "1"
+roaring = "0.11"
 rusqlite = { version = "0.43", features = ["bundled"] }
 
 [dev-dependencies]

@@ -2,9 +2,11 @@
 //! folder holding `index.db` and the thumbnails.
 mod app;
 mod index;
+mod vectors;
 
 pub use app::{AddError, AppStore};
-pub use index::{IndexDb, KnownFile, NewAsset, WriterLock};
+pub use index::{Added, AssetInfo, IndexDb, ItemInfo, KnownFile, NewAsset, NewObject, Pending, WriterLock, f16_bytes};
+pub use vectors::{Hit, VecReader, VecWriter, VectorIndex, create_empty, current_cache, ensure_cache};
 
 use std::path::{Path, PathBuf};
 

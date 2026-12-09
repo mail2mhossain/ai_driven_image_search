@@ -1,6 +1,8 @@
 # Smriti model manifest. Written in Phase 0 from the files that were tested.
 # Every file is pinned to a repository commit and checked by SHA-256 after download.
 # precision and runs_on are the combinations Phase 0 found correct (docs/PHASE0_RESULTS.md).
+# A file with an `id` is one the app loads; the app reads this manifest at build time.
+# The order of the files is the order they are downloaded in.
 
 [[file]]
 role = "detector"
@@ -9,6 +11,7 @@ repo = "onnx-community/rfdetr_small-ONNX"
 revision = "63463b68b200177d1fea7015f11f3cebb0ba4eeb"
 path = "onnx/model.onnx"
 local = "rfdetr-small/onnx/model.onnx"
+id = "detector"
 size = 114680416
 sha256 = "121cc1476a7b69d865ca4bdc2bca59a3239020d227e4c3f35a811bef81aeb7f1"
 precision = "fp32"
@@ -22,6 +25,7 @@ repo = "onnx-community/dinov2-base"
 revision = "31ef06cac16d5d301c5930d147002a058c85a5e4"
 path = "onnx/model_fp16.onnx"
 local = "dinov2-base/onnx/model_fp16.onnx"
+id = "inst"
 size = 173468029
 sha256 = "87c29ffe2530f7178896569f1f16c1c43037c78bda553ba8eb64d17b38b3ce29"
 precision = "fp16"
@@ -35,6 +39,7 @@ repo = "onnx-community/siglip2-so400m-patch16-256-ONNX"
 revision = "7881d8f282cbd7cdeac1aca6bed493a36d58e713"
 path = "onnx/vision_model_fp16.onnx"
 local = "siglip2-so400m/onnx/vision_model_fp16.onnx"
+id = "sem-image"
 size = 856359102
 sha256 = "f700a9ffcaa976d663ffd8f3eaff249db42fc22cc70d2aa5e29cc4da5e42b5ad"
 precision = "fp16"
@@ -47,6 +52,7 @@ repo = "onnx-community/siglip2-so400m-patch16-256-ONNX"
 revision = "7881d8f282cbd7cdeac1aca6bed493a36d58e713"
 path = "onnx/text_model_fp16.onnx"
 local = "siglip2-so400m/onnx/text_model_fp16.onnx"
+id = "sem-text"
 size = 1416135143
 sha256 = "8193c15f0721d51a3af48f2900fc9cace4c4f746310f4366853cf046e9da9e23"
 precision = "fp16"
@@ -60,6 +66,7 @@ repo = "onnx-community/siglip2-base-patch16-256-ONNX"
 revision = "d1114256522a37ffa257a0a58017348ab0058db2"
 path = "onnx/vision_model_fp16.onnx"
 local = "siglip2-base/onnx/vision_model_fp16.onnx"
+id = "sem-image"
 size = 186131676
 sha256 = "fe9ad8020a6d3d98d394c9be8f07064066135fc2f87ec11692de0b677c0ac4db"
 precision = "fp16"
@@ -72,6 +79,7 @@ repo = "onnx-community/siglip2-base-patch16-256-ONNX"
 revision = "d1114256522a37ffa257a0a58017348ab0058db2"
 path = "onnx/text_model_fp16.onnx"
 local = "siglip2-base/onnx/text_model_fp16.onnx"
+id = "sem-text"
 size = 564862230
 sha256 = "80954edffdc689599e5d5bc6a1738380bc9e8139a18e5c8892485f248b6b4890"
 precision = "fp16"
@@ -153,6 +161,28 @@ sha256 = "4f1a646a3d4f39985589e9991a717044ede8278617fe55e3d246838bc05055e9"
 precision = "fp16"
 runs_on = "cpu"
 note = "correct on DirectML too"
+
+[[file]]
+role = "joint encoder, tokenizer"
+profile = "standard"
+repo = "onnx-community/siglip2-so400m-patch16-256-ONNX"
+revision = "7881d8f282cbd7cdeac1aca6bed493a36d58e713"
+path = "tokenizer.json"
+local = "siglip2-so400m/tokenizer.json"
+id = "sem-tokenizer"
+size = 34363039
+sha256 = "cb9140fae3ac5122c972d37adf83e1248471a38147ad76f8215c8872c6fd8322"
+
+[[file]]
+role = "joint encoder, tokenizer"
+profile = "light"
+repo = "onnx-community/siglip2-base-patch16-256-ONNX"
+revision = "d1114256522a37ffa257a0a58017348ab0058db2"
+path = "tokenizer.json"
+local = "siglip2-base/tokenizer.json"
+id = "sem-tokenizer"
+size = 34363039
+sha256 = "cb9140fae3ac5122c972d37adf83e1248471a38147ad76f8215c8872c6fd8322"
 
 # Part B candidates (tested in Phase 0 part B, not yet part of any profile).
 

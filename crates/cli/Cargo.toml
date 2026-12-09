@@ -10,9 +10,12 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+serde_json.workspace = true
 image.workspace = true
 smriti-core.workspace = true
 smriti-platform.workspace = true
 smriti-store.workspace = true
 smriti-inference.workspace = true
+roaring = "0.11"
 smriti-pipeline.workspace = true
+smriti-search.workspace = true

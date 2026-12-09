@@ -417,37 +417,47 @@ folder.
 
 Tasks:
 
-- [ ] `inference`: the actor thread that owns all `ort` sessions, a two-level priority queue
+- [x] `inference`: the actor thread that owns all `ort` sessions, a two-level priority queue
       (search before indexing), lazy load and unload, model download on first run (pinned
       files, SHA-256 checked, resumable).
 - [ ] Traits `Detector`, `InstanceEncoder`, `JointEncoder` with the local implementations.
-- [ ] Indexing pass 1a: whole-image SigLIP 2 vector for every photo, so text search over whole
+      *Not done as traits: the local models are behind `inference::Engine` (`detect`,
+      `embed_image`, `embed_instance`, `embed_text`). The traits are cut in Phase 3, when the
+      API engines are the second implementation and show where the boundary belongs.*
+- [x] Indexing pass 1a: whole-image SigLIP 2 vector for every photo, so text search over whole
       photos works first. One decode per photo feeds both the thumbnail writer and the model;
       the model never reads the saved thumbnail file (Phase 0: re-compression moves the vector).
-- [ ] Precision per model in `models.toml` (the detector is FP32, the encoders FP16), and the
+- [x] Precision per model in `models.toml` (the detector is FP32, the encoders FP16), and the
       self-test: on first use of a model on a PC, run a built-in image and compare with the
       reference output in the manifest; on mismatch fall back to FP32, then to the CPU.
-- [ ] Indexing pass 1b: detect → up to 8 objects → SigLIP 2 vectors for the crops and DINOv2
+      *As built: the references are in `crates/inference/selftest.json`, and a model that fails
+      on the card goes straight to the processor; no FP32 copies of the encoders are shipped.*
+- [x] Indexing pass 1b: detect → up to 8 objects → SigLIP 2 vectors for the crops and DINOv2
       vectors for the whole image and the crops → write `items`, `sem_vec`, `inst_vec`, `classes`.
-- [ ] Models download in the order they are needed (detector, SigLIP 2, DINOv2 first), with the
-      total size shown before the download starts.
-- [ ] `VectorIndex` trait with the exact flat implementation for the `sem` and `inst` spaces,
+- [x] Models download in the order they are needed, with the total size shown before the
+      download starts. *As built: the SigLIP 2 files first, so search by text works before the
+      detector and DINOv2 have arrived.*
+- [x] `VectorIndex` trait with the exact flat implementation for the `sem` and `inst` spaces,
       one set per folder, as memory-mapped cache files rebuilt from `index.db` when missing, with
       an allowed-set filter. Only the selected folders are loaded. Vectors are stored as f16
       (about 1.5 GB for a 50,000-photo folder against about 2.9 GB in f32), unless Phase 0
       showed a recall loss.
-- [ ] Object cap per photo as a setting, with its default chosen from the gold set and the
+- [x] Object cap per photo as a setting, with its default chosen from the gold set and the
       memory numbers.
-- [ ] A folder is searchable while it is still being indexed (the vector cache is written in
-      segments that search also scans); results cover what is done so far and the UI says how
+- [x] A folder is searchable while it is still being indexed (the vector cache is one
+      append-only file per space that search maps again as it grows); results cover what is done so far and the UI says how
       much that is. Search by image is offered once pass 1b has started.
-- [ ] Search scope: one selected folder, or several merged by similarity score before fusion;
+- [x] Search scope: one selected folder, or several merged by similarity score before fusion;
       folders on a different model profile are reported as excluded.
-- [ ] `core`: collapse per asset, `Fusion` trait with `WeightedRrf`, `why_matched`.
-- [ ] Search by text over the `sem` space (query lowercased); search by image with DINOv2 and
+- [x] `core`: collapse per asset, `Fusion` trait with `WeightedRrf`, `why_matched`.
+- [x] Search by text over the `sem` space (query lowercased); search by image with DINOv2 and
       SigLIP 2 lists, the Exact match ↔ Similar scene weight, Whole Scene and Objects Only modes.
-- [ ] UI: Search by text and Search by image screens, result grid, stored object boxes as overlays.
-- [ ] `eval/`: a gold set of 30 to 100 queries across types (object, scene, text-in-image, exact
+      *As built: the slider is labelled "Same object or place ↔ Same kind of scene", and instead
+      of an Objects Only mode any detected object of the query picture can be made the query.
+      Text queries rank by the whole-picture vector only; object crops competing with whole
+      pictures lowered the gold-set score (see the results below).*
+- [x] UI: Search by text and Search by image screens, result grid, stored object boxes as overlays.
+- [x] `eval/`: a gold set of 30 to 100 queries across types (object, scene, text-in-image, exact
       duplicate), each in English and in Bengali, with relevance labels; `cli eval` reporting recall@10 and MRR
       per type; `cli bench` for throughput.
 
@@ -461,6 +471,51 @@ sensible results on the 1,000 images in English and in Bengali; a 50,000-photo f
 generated to that item count) loads and answers a text query, with memory, load time and query
 time recorded; gold-set numbers and pass 1a and 1b throughput are recorded as the baseline every
 later phase is compared against, with the projected times for 50,000 photos.
+
+**Exit check, as run on 2026-12-09** (development laptop: RTX 3050 Ti 4 GB, i7-11800H; standard
+profile unless said; models read from a local folder):
+
+| Check | Result |
+|---|---|
+| An indexed image returns itself first in image search | 38 of 38; a copy at 60 % size, re-saved as JPEG quality 70, is also first for 38 of 38 |
+| Text queries, English and Bengali, on 1,000 images | Not run: no real photo folder yet. On the 38-picture set, see the gold set below |
+| A 50,000-file folder loads and answers a text query | Yes. 50,000 generated files, 33,929 distinct pictures (the rest recorded as near-duplicates) |
+| Load time | First query after starting 37 s, nearly all of it loading the query encoder from a USB disk; the app starts that load at launch. Mapping the vector file takes about 10 ms |
+| Query time | Text: median 495 ms, of which the query encoder (on the processor) about 400 to 455 ms. Image: median 74 ms with models loaded |
+| Exact search alone (`cli bench-vectors`) | 200,000 vectors × 1152: 50 ms. 450,000 (eight objects on every photo): 116 ms |
+| Memory | The process holds about 4.6 GB with the standard query encoder loaded on the processor. Vector files: 464 MB per 200,000 vectors, mapped, not counted in that |
+| Searchable while indexing; several folders; another profile | Yes: two folders searched together while one was being indexed; with the light profile both are reported as left out |
+| Self-test and fallback | All four models pass on the card and on the processor in both profiles. A forced failure on the card moves that model to the processor, and the next start remembers it |
+| Model download | Run against a local stand-in server only: fresh download, a half-downloaded file continued, a damaged file detected, deleted and fetched again. Not run against the real host |
+| Stopped mid-run | The indexing process was killed in the objects stage; the index opened and searched afterwards |
+
+Gold set (`eval/gold.tsv`, 32 queries on 38 pictures: 20 scene, 5 object, 4 text-in-image,
+3 kind-of-image; no exact-duplicate type yet):
+
+| | Top result right | recall@10 | MRR |
+|---|---|---|---|
+| English, standard profile | 32 of 32 | 1.00 | 1.00 |
+| Bengali, standard profile | 24 of 32 | 0.91 | 0.81 |
+| English, object crops competing with whole pictures | 29 of 32 | 1.00 | 0.95 |
+| Bengali, object crops competing with whole pictures | 19 of 32 | 0.88 | 0.70 |
+
+Throughput on the generated 50,000-file folder, measured while other tests used the same PC,
+so these are lower bounds:
+
+| Stage | Measured | For 50,000 distinct photos |
+|---|---|---|
+| 1a: decode, thumbnail, whole-picture vector | 33,929 vectors in 3,184 s, 10.7 a second | about 78 minutes |
+| 1b: objects | 10.8 pictures a second (few objects in generated pictures) | about 77 minutes, more with real photos |
+
+Open after this phase:
+
+- Pass 1a is about four times slower than the model alone (27 ms a picture) allows, and it slowed
+  from about 22 to about 11 vectors a second during the run. Pictures go to the model one at a
+  time; batching and the cause of the slowdown are not yet looked at.
+- DINOv2 takes 22 ms a picture in the engine against 8.6 ms in Phase 0; not explained.
+- The standard query encoder's 4.6 GB of memory is too much for a PC with 8 GB. The light
+  profile, proposed where there is no usable graphics card, is not measured for this.
+- A real photo folder, a download from the real host, and a run on a PC without a graphics card.
 
 ---
 

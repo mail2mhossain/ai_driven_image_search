@@ -3,8 +3,10 @@
 #![cfg_attr(all(not(debug_assertions), target_os = "windows"), windows_subsystem = "windows")]
 
 mod commands;
+mod search_commands;
 
-use smriti_core::{HardwareInfo, Progress, WindowState};
+use smriti_core::{DownloadProgress, HardwareInfo, Profile, Progress, WindowState};
+use smriti_inference::{Engine, EngineConfig, Kind};
 use smriti_pipeline::Control;
 use smriti_store::{AppStore, IndexDb};
 use std::collections::HashMap;
@@ -30,6 +32,20 @@ pub struct AppState {
     pub geocoder: OnceLock<Option<smriti_pipeline::geocode::Geocoder>>,
     /// Told each time the main window is moved or resized.
     pub window_changed: std::sync::mpsc::Sender<()>,
+    pub data_dir: PathBuf,
+    /// The model threads, started at first need and replaced when the profile or the
+    /// graphics setting changes.
+    pub engine: Mutex<Option<Engine>>,
+    pub searcher: smriti_search::Searcher,
+    pub download: Mutex<Option<Arc<Download>>>,
+    /// The last query picture, decoded: moving the slider searches again without reading it again.
+    pub query_picture: Mutex<Option<(String, Arc<image::RgbImage>)>>,
+}
+
+/// A model download, running or finished.
+pub struct Download {
+    pub cancel: std::sync::atomic::AtomicBool,
+    pub progress: Mutex<DownloadProgress>,
 }
 
 impl AppState {
@@ -60,6 +76,47 @@ impl AppState {
 }
 
 impl AppState {
+    /// Standard where a graphics card with 3 GB or more can be used, light elsewhere: on the
+    /// processor the standard picture encoder takes over a second a picture.
+    pub fn proposed_profile(&self) -> Profile {
+        let h = self.hardware();
+        if h.auto_uses_gpu && h.cards.first().is_some_and(|c| c.dedicated_mb >= 3000) { Profile::Standard } else { Profile::Light }
+    }
+
+    pub fn profile(&self) -> Profile {
+        self.store.lock().unwrap().settings().profile.unwrap_or_else(|| self.proposed_profile())
+    }
+
+    pub fn models_dir(&self) -> PathBuf {
+        smriti_inference::manifest::models_dir(&self.data_dir)
+    }
+
+    pub fn engine(&self) -> anyhow::Result<Engine> {
+        let mut slot = self.engine.lock().unwrap();
+        if let Some(engine) = slot.as_ref() {
+            return Ok(engine.clone());
+        }
+        let hardware = self.hardware();
+        let settings = self.store.lock().unwrap().settings();
+        let library = runtime_library(self.resource_dir.as_deref()).ok_or_else(|| anyhow::anyhow!("{} was not found beside the app.", smriti_platform::RUNTIME_LIBRARY))?;
+        let engine = Engine::start(EngineConfig {
+            runtime_library: library,
+            models_dir: self.models_dir(),
+            profile: settings.profile.unwrap_or_else(|| self.proposed_profile()),
+            use_gpu: settings.graphics_use == smriti_core::GraphicsUse::Auto && hardware.auto_uses_gpu,
+            adapter: hardware.cards.first().map(|c| c.name.clone()).unwrap_or_default(),
+            self_test_file: self.data_dir.join("selftest.json"),
+        });
+        *slot = Some(engine.clone());
+        Ok(engine)
+    }
+
+    /// Forget the model threads; the next use starts new ones with the current settings.
+    /// A run that is using the old ones keeps them until it ends.
+    pub fn reset_engine(&self) {
+        *self.engine.lock().unwrap() = None;
+    }
+
     pub fn geocoder(&self) -> Option<&smriti_pipeline::geocode::Geocoder> {
         self.geocoder
             .get_or_init(|| {
@@ -133,6 +190,12 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         commands::hardware_info,
         commands::get_settings,
         commands::set_settings,
+        search_commands::models_status,
+        search_commands::download_models,
+        search_commands::cancel_download,
+        search_commands::search_text,
+        search_commands::open_query_picture,
+        search_commands::search_image,
     ])
 }
 
@@ -151,6 +214,8 @@ fn main() {
             // The webview may load thumbnails and the pictures of added folders, nothing else.
             let scope = app.asset_protocol_scope();
             scope.allow_directory(data_dir.join("indexes"), true)?;
+            std::fs::create_dir_all(data_dir.join("cache"))?;
+            scope.allow_directory(data_dir.join("cache"), false)?;
             for folder in store.folders()? {
                 let _ = scope.allow_directory(&folder.path, true);
             }
@@ -164,6 +229,11 @@ fn main() {
                 resource_dir: app.path().resource_dir().ok(),
                 window_changed,
                 geocoder: OnceLock::new(),
+                data_dir,
+                engine: Mutex::new(None),
+                searcher: smriti_search::Searcher::default(),
+                download: Mutex::new(None),
+                query_picture: Mutex::new(None),
             });
             // The window opens maximized. If the user left it at another size, that size returns.
             if let (Some(w), Some(window)) = (saved.filter(|w| !w.maximized), app.get_webview_window("main")) {
@@ -173,7 +243,15 @@ fn main() {
             }
             let handle = app.handle().clone();
             std::thread::spawn(move || {
-                handle.state::<AppState>().hardware();
+                let state = handle.state::<AppState>();
+                state.hardware();
+                // The query encoder is the slow one to load (most of a minute from a hard
+                // disk), so it starts loading now and the first search does not wait for it.
+                if let Ok(engine) = state.engine()
+                    && engine.files_installed(&[Kind::SemText])
+                {
+                    engine.preload(Kind::SemText);
+                }
             });
             let handle = app.handle().clone();
             std::thread::spawn(move || remember_window(handle, changes));

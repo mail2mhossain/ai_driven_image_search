@@ -1,4 +1,6 @@
 //! Pure domain types and rules. No I/O and no model code.
+pub mod fusion;
+
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
@@ -95,6 +97,69 @@ pub fn orientation_steps(exif_orientation: u32) -> (u8, bool) {
     }
 }
 
+/// The set of models a folder is indexed with. It fixes the vector sizes, so folders on
+/// different profiles cannot be searched together.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum Profile {
+    /// SigLIP 2 So400m: the better one, most of all for Bengali. Needs a graphics card.
+    Standard,
+    /// SigLIP 2 B/16: smaller downloads, usable without a graphics card.
+    Light,
+}
+
+impl Profile {
+    pub fn name(self) -> &'static str {
+        match self {
+            Profile::Standard => "standard",
+            Profile::Light => "light",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Profile> {
+        match name {
+            "standard" => Some(Profile::Standard),
+            "light" => Some(Profile::Light),
+            _ => None,
+        }
+    }
+}
+
+/// An object the detector found. The box is in 0..1 coordinates of the upright picture.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+pub struct Detection {
+    pub class_name: String,
+    pub score: f32,
+    /// x1, y1, x2, y2.
+    pub bbox: [f32; 4],
+}
+
+/// At most this many objects are kept per picture.
+pub const MAX_OBJECTS: usize = 8;
+pub const MIN_DETECTION_SCORE: f32 = 0.4;
+/// A box smaller than this share of the picture is dropped.
+pub const MIN_OBJECT_AREA: f32 = 0.02;
+
+fn iou(a: &[f32; 4], b: &[f32; 4]) -> f32 {
+    let (w, h) = ((a[2].min(b[2]) - a[0].max(b[0])).max(0.0), (a[3].min(b[3]) - a[1].max(b[1])).max(0.0));
+    let (inter, area) = (w * h, |r: &[f32; 4]| (r[2] - r[0]) * (r[3] - r[1]));
+    if inter <= 0.0 { 0.0 } else { inter / (area(a) + area(b) - inter) }
+}
+
+/// Which detections become objects of a picture: confident ones, largest score first, without
+/// tiny boxes and without a second box over the same thing, up to `cap`.
+pub fn select_objects(mut found: Vec<Detection>, cap: usize) -> Vec<Detection> {
+    found.sort_by(|a, b| b.score.total_cmp(&a.score));
+    let mut kept: Vec<Detection> = Vec::new();
+    for d in found {
+        let area = (d.bbox[2] - d.bbox[0]) * (d.bbox[3] - d.bbox[1]);
+        if kept.len() < cap && d.score >= MIN_DETECTION_SCORE && area >= MIN_OBJECT_AREA && kept.iter().all(|k| iou(&k.bbox, &d.bbox) < 0.7) {
+            kept.push(d);
+        }
+    }
+    kept
+}
+
 // ---- Types that cross to the UI -----------------------------------------------------------
 
 #[derive(Clone, Debug, Serialize, Deserialize, Type)]
@@ -118,6 +183,12 @@ pub struct FolderStats {
     /// Assets recorded as a near-duplicate of another.
     pub aliases: u32,
     pub errors: u32,
+    /// Assets with their whole-picture vector: what search by text covers.
+    pub embedded: u32,
+    /// Assets whose objects are recorded too: what search by image covers.
+    pub with_objects: u32,
+    /// Assets that can be embedded at all (decoded, not an alias).
+    pub to_embed: u32,
     /// Files the scanner counted and did not decode, by type: "raw", "video", "heic".
     pub skipped: Vec<SkippedCount>,
     /// Bytes of the index directory.
@@ -165,11 +236,32 @@ pub struct Progress {
     pub added: u32,
     pub errors: u32,
     pub message: Option<String>,
+    pub stage: Stage,
+    /// Pictures with their whole-picture vector, of those that can have one. The total is 0
+    /// until the folder walk has finished, or when the models are not installed.
+    pub vectors_done: u32,
+    pub vectors_total: u32,
+    /// Pictures whose objects are recorded.
+    pub objects_done: u32,
+    pub objects_total: u32,
+}
+
+/// What an indexing run is doing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum Stage {
+    /// Finding files, making thumbnails, and (with the models installed) the whole-picture
+    /// vector of each new picture.
+    Catalogue,
+    /// Whole-picture vectors for pictures catalogued earlier without one.
+    Vectors,
+    /// Objects in each picture, and the vectors that search by image needs.
+    Objects,
 }
 
 impl Progress {
     pub fn new(folder_id: &str) -> Progress {
-        Progress { folder_id: folder_id.to_owned(), state: RunState::Idle, scanning: false, found: 0, done: 0, unchanged: 0, linked: 0, added: 0, errors: 0, message: None }
+        Progress { folder_id: folder_id.to_owned(), state: RunState::Idle, scanning: false, found: 0, done: 0, unchanged: 0, linked: 0, added: 0, errors: 0, message: None, stage: Stage::Catalogue, vectors_done: 0, vectors_total: 0, objects_done: 0, objects_total: 0 }
     }
 }
 
@@ -217,6 +309,130 @@ pub struct HardwareInfo {
     pub heic_hint: String,
 }
 
+/// Why a result is in the list: where it stood in one of the lists that were combined.
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+pub struct WhyMatched {
+    /// "words" (the query text against pictures), "scene" (same kind of picture) or
+    /// "object" (the same object or place).
+    pub list: String,
+    pub rank: u32,
+    pub score: f32,
+    /// The detected object that matched, when it was not the whole picture.
+    pub object: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+pub struct SearchHit {
+    pub folder_id: String,
+    pub asset_id: u32,
+    pub rel_path: String,
+    pub thumb: String,
+    pub width: u32,
+    pub height: u32,
+    pub taken_at: Option<f64>,
+    pub place: Option<String>,
+    /// Other files holding the same or nearly the same picture.
+    pub also: Vec<String>,
+    pub score: f32,
+    /// The matched object's box, x1 y1 x2 y2 in 0..1, when an object matched.
+    pub bbox: Option<Vec<f32>>,
+    pub object: Option<String>,
+    pub why: Vec<WhyMatched>,
+}
+
+/// How much of a folder a search could look at.
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+pub struct Coverage {
+    pub folder_id: String,
+    /// Pictures search by text covers, and how many there will be.
+    pub embedded: u32,
+    pub total: u32,
+    /// Pictures search by image covers fully (objects recorded).
+    pub with_objects: u32,
+    /// Why the folder was left out of this search, if it was.
+    pub excluded: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, Type)]
+pub struct SearchResponse {
+    pub hits: Vec<SearchHit>,
+    pub coverage: Vec<Coverage>,
+    pub took_ms: f64,
+}
+
+/// Where the query picture of a search by image comes from.
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+pub struct ImageQuery {
+    /// A picture file anywhere on the PC.
+    pub path: Option<String>,
+    /// Or an indexed picture: its folder and asset.
+    pub folder_id: Option<String>,
+    pub asset_id: Option<u32>,
+    /// Only this part of the picture is the query: x1 y1 x2 y2 in 0..1.
+    pub region: Option<Vec<f32>>,
+    /// 0 = the same object or place, 1 = the same kind of scene.
+    pub scene_weight: f32,
+}
+
+/// A model file as Settings lists it.
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+pub struct ModelFileStatus {
+    pub label: String,
+    pub bytes: f64,
+    pub installed: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+pub struct DownloadProgress {
+    pub state: RunState,
+    /// The file being fetched.
+    pub file: String,
+    /// Bytes on disk of all the profile's files, and their total.
+    pub done_bytes: f64,
+    pub total_bytes: f64,
+    pub message: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+pub struct ModelsStatus {
+    pub profile: Profile,
+    /// What this PC's graphics card suggests.
+    pub proposed: Profile,
+    pub files: Vec<ModelFileStatus>,
+    pub missing_bytes: f64,
+    /// The files search by text needs are installed.
+    pub text_ready: bool,
+    /// The files search by image needs are installed.
+    pub image_ready: bool,
+    pub models: Vec<EngineModel>,
+    pub download: Option<DownloadProgress>,
+}
+
+/// The query picture of a search by image, as the window shows it.
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+pub struct QueryPicture {
+    pub name: String,
+    /// A small copy the window can show whatever the file's format.
+    pub preview: String,
+    pub width: u32,
+    pub height: u32,
+    /// Objects found in it; one of them can be made the query.
+    pub objects: Vec<Detection>,
+}
+
+/// One model as Settings shows it.
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+pub struct EngineModel {
+    pub name: String,
+    /// "not downloaded", "not loaded", "loading", "ready" or "failed".
+    pub state: String,
+    /// "gpu" or "cpu", once loaded.
+    pub device: Option<String>,
+    /// The self-test on this PC: passed, or not run because there is no reference.
+    pub self_test: Option<bool>,
+    pub note: Option<String>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum GraphicsUse {
@@ -231,11 +447,15 @@ pub struct Settings {
     /// The folder the gallery shows.
     pub selected_folder: Option<String>,
     pub window: Option<WindowState>,
+    /// The model profile. Absent: the one proposed for this PC.
+    pub profile: Option<Profile>,
+    /// Objects kept per picture when a folder is indexed.
+    pub max_objects: u32,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { graphics_use: GraphicsUse::Auto, selected_folder: None, window: None }
+        Settings { graphics_use: GraphicsUse::Auto, selected_folder: None, window: None, profile: None, max_objects: MAX_OBJECTS as u32 }
     }
 }
 
@@ -260,6 +480,15 @@ mod tests {
         assert_eq!(overlap("d:/photos", "d:/photos/2024/"), Overlap::Contains);
         assert_eq!(overlap("d:/photos2", "d:/photos"), Overlap::Separate);
         assert_eq!(overlap("d:\\ছবি\\ঢাকা", "d:/ছবি"), Overlap::Inside);
+    }
+
+    #[test]
+    fn object_selection() {
+        let d = |score: f32, b: [f32; 4]| Detection { class_name: "x".into(), score, bbox: b };
+        let kept = select_objects(vec![d(0.5, [0.0, 0.0, 0.5, 0.5]), d(0.9, [0.02, 0.0, 0.5, 0.5]), d(0.8, [0.5, 0.5, 0.6, 0.6]), d(0.3, [0.5, 0.0, 1.0, 0.5]), d(0.6, [0.5, 0.5, 1.0, 1.0])], 8);
+        // The 0.5 box overlaps the 0.9 one, the 0.8 box is tiny, the 0.3 one is unsure.
+        assert_eq!(kept.iter().map(|k| k.score).collect::<Vec<_>>(), [0.9, 0.6]);
+        assert_eq!(select_objects(vec![d(0.9, [0.0, 0.0, 0.5, 0.5]), d(0.6, [0.5, 0.5, 1.0, 1.0])], 1).len(), 1);
     }
 
     #[test]

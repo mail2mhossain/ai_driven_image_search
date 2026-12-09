@@ -10,9 +10,9 @@ use std::sync::{Arc, Mutex};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 
-type Answer<T> = Result<T, String>;
+pub(crate) type Answer<T> = Result<T, String>;
 
-fn text(e: impl std::fmt::Display) -> String {
+pub(crate) fn text(e: impl std::fmt::Display) -> String {
     format!("{e:#}")
 }
 
@@ -21,7 +21,7 @@ fn is_running(state: &AppState, id: &str) -> bool {
 }
 
 /// Run `f` on the folder's read connection, opening it on first use.
-fn with_index<T>(state: &AppState, id: &str, f: impl FnOnce(&IndexDb) -> anyhow::Result<T>) -> Answer<T> {
+pub(crate) fn with_index<T>(state: &AppState, id: &str, f: impl FnOnce(&IndexDb) -> anyhow::Result<T>) -> Answer<T> {
     let mut indexes = state.indexes.lock().unwrap();
     if !indexes.contains_key(id) {
         let dir = {
@@ -54,8 +54,10 @@ pub fn remove_folder(state: State<AppState>, id: String) -> Answer<()> {
     if is_running(&state, &id) {
         return Err("This folder is being scanned. Cancel the scan first.".into());
     }
-    // Close the read connection first: Windows will not delete an open database.
+    // Close the read connections and the mapped vector files first: Windows will not delete
+    // a file that is open.
     state.indexes.lock().unwrap().remove(&id);
+    state.searcher.forget(&id);
     state.runs.lock().unwrap().remove(&id);
     let store = state.store.lock().unwrap();
     store.remove_folder(&id).map_err(text)?;
@@ -116,7 +118,10 @@ pub fn start_indexing(app: AppHandle, state: State<AppState>, id: String, on_pro
             let _ = on_progress.send(p.clone());
         };
         let state = app.state::<AppState>();
-        match smriti_pipeline::index_folder(&id, Path::new(&folder.path), &index_dir, state.geocoder(), &control, &mut report) {
+        // Without the model files the run catalogues only; a later run adds the vectors.
+        let engine = state.engine().ok();
+        let options = smriti_pipeline::Options { geocoder: state.geocoder(), engine: engine.as_ref(), max_objects: state.store.lock().unwrap().settings().max_objects as usize };
+        match smriti_pipeline::index_folder(&id, Path::new(&folder.path), &index_dir, &options, &control, &mut report) {
             Ok(p) if p.state == RunState::Done => {
                 let _ = app.state::<AppState>().store.lock().unwrap().mark_indexed(&id);
             }
@@ -196,7 +201,12 @@ pub fn get_settings(state: State<AppState>) -> Settings {
 #[tauri::command(async)]
 pub fn set_settings(state: State<AppState>, settings: Settings) -> Answer<Settings> {
     let store = state.store.lock().unwrap();
-    let merged = Settings { window: store.settings().window, ..settings };
+    let before = store.settings();
+    let merged = Settings { window: before.window, max_objects: settings.max_objects.clamp(1, 16), ..settings };
     store.save_settings(&merged).map_err(text)?;
+    drop(store);
+    if (before.profile, before.graphics_use) != (merged.profile, merged.graphics_use) {
+        state.reset_engine();
+    }
     Ok(merged)
 }

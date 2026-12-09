@@ -22,3 +22,5 @@ smriti-platform.workspace = true
 smriti-store.workspace = true
 smriti-inference.workspace = true
 smriti-pipeline.workspace = true
+smriti-search.workspace = true
+image.workspace = true

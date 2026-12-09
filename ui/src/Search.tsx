@@ -1,0 +1,336 @@
+import { convertFileSrc } from "@tauri-apps/api/core";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { open } from "@tauri-apps/plugin-dialog";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  commands,
+  type Folder_Serialize as Folder,
+  type ImageQuery_Deserialize as ImageQuery,
+  type QueryPicture,
+  type SearchHit_Serialize as Hit,
+  type SearchResponse_Serialize as Response,
+} from "./bindings";
+import { count, day } from "./format";
+import { ModelDownload, type ModelsState } from "./Models";
+
+type Mode = "text" | "image";
+type Source = { path: string } | { folder_id: string; asset_id: number };
+type Props = { folders: Folder[]; models: ModelsState; visible: boolean; versions: Record<string, number> };
+
+const LIMIT = 100;
+const TILE = 208;
+const EXTENSIONS = ["jpg", "jpeg", "png", "bmp", "webp", "heic", "heif"];
+
+export default function Search({ folders, models, visible, versions }: Props) {
+  const [mode, setMode] = useState<Mode>("text");
+  const [scope, setScope] = useState<string[] | null>(null); // null: every folder
+  const [text, setText] = useState("");
+  const [asked, setAsked] = useState(""); // the text of the results on screen
+  const [source, setSource] = useState<Source | null>(null);
+  const [picture, setPicture] = useState<QueryPicture | null>(null);
+  const [region, setRegion] = useState<number[] | null>(null);
+  const [sceneWeight, setSceneWeight] = useState(0.5);
+  const [results, setResults] = useState<Record<Mode, Response | null>>({ text: null, image: null });
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const latest = useRef(0);
+
+  const available = folders.filter((f) => !f.missing);
+  const ids = (scope ?? available.map((f) => f.id)).filter((id) => available.some((f) => f.id === id));
+  const idsKey = ids.join(",");
+  // Results are read again when a scan adds pictures to a searched folder.
+  const versionKey = ids.map((id) => versions[id] ?? 0).join(",");
+
+  const run = useCallback(async (which: Mode, job: () => Promise<Response>) => {
+    const ticket = ++latest.current;
+    setBusy(true);
+    setProblem(null);
+    try {
+      const r = await job();
+      if (ticket === latest.current) setResults((old) => ({ ...old, [which]: r }));
+    } catch (e) {
+      if (ticket === latest.current) setProblem(String(e));
+    } finally {
+      if (ticket === latest.current) setBusy(false);
+    }
+  }, []);
+
+  const searchText = (query: string) => {
+    setAsked(query);
+    if (query.trim() && ids.length) run("text", () => commands.searchText(query, ids, LIMIT));
+    else setResults((old) => ({ ...old, text: null }));
+  };
+  // The scope or the index changed: ask the same question again.
+  useEffect(() => {
+    if (asked.trim() && idsKey) run("text", () => commands.searchText(asked, idsKey.split(","), LIMIT));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [idsKey, versionKey]);
+
+  const choose = useCallback((next: Source) => {
+    setMode("image");
+    setSource(next);
+    setRegion(null);
+    setPicture(null);
+    setProblem(null);
+    const query: ImageQuery = { ...next, scene_weight: 0.5 };
+    commands.openQueryPicture(query).then(setPicture).catch((e) => setProblem(String(e)));
+  }, []);
+
+  // The picture, its region, the slider, the scope or the index changed: search again.
+  useEffect(() => {
+    if (!source || !picture || !idsKey) return;
+    const query: ImageQuery = { ...source, region, scene_weight: sceneWeight };
+    const timer = setTimeout(() => run("image", () => commands.searchImage(query, idsKey.split(","), LIMIT)), 120);
+    return () => clearTimeout(timer);
+  }, [source, picture, region, sceneWeight, idsKey, versionKey, run]);
+
+  // A picture file dropped on the window becomes the query.
+  useEffect(() => {
+    if (!visible) return;
+    const off = getCurrentWebview().onDragDropEvent((e) => {
+      if (e.payload.type !== "drop") return;
+      const path = e.payload.paths.find((p) => EXTENSIONS.includes(p.slice(p.lastIndexOf(".") + 1).toLowerCase()));
+      if (path) choose({ path });
+      else setProblem("That file is not a JPEG, PNG, BMP, WebP or HEIC picture.");
+    });
+    return () => {
+      off.then((f) => f());
+    };
+  }, [visible, choose]);
+
+  const pick = async () => {
+    const path = await open({ multiple: false, title: "Choose a picture to search with", filters: [{ name: "Pictures", extensions: EXTENSIONS }] });
+    if (path) choose({ path });
+  };
+
+  const ready = mode === "text" ? models.models?.text_ready : models.models?.image_ready || models.models?.text_ready;
+  const response = results[mode];
+  const modeButton = (m: Mode, label: string) => (
+    <button onClick={() => setMode(m)} aria-pressed={mode === m} className={`rounded-md px-3 py-1.5 ${mode === m ? "bg-accent font-semibold text-accent-ink" : "text-soft hover:bg-ink/5"}`}>
+      {label}
+    </button>
+  );
+
+  return (
+    <div className={`h-full flex-col ${visible ? "flex" : "hidden"}`}>
+      <div className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-2">
+        <div className="flex gap-1 rounded-lg border border-line p-0.5">
+          {modeButton("text", "By text")}
+          {modeButton("image", "By image")}
+        </div>
+        {mode === "text" ? (
+          <form
+            className="flex min-w-72 flex-1 gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              searchText(text);
+            }}
+          >
+            <input
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              placeholder="Describe the picture, in English or বাংলা"
+              autoFocus
+              className="selectable min-w-0 flex-1 rounded-md border border-line bg-panel px-3 py-1.5 text-base outline-accent focus:outline-2"
+            />
+            <button disabled={!ready || !ids.length} className="rounded-md bg-accent px-4 py-1.5 font-semibold text-accent-ink disabled:opacity-40">
+              Search
+            </button>
+          </form>
+        ) : (
+          <div className="flex flex-1 items-center gap-3">
+            <button onClick={pick} disabled={!ready} className="rounded-md bg-accent px-4 py-1.5 font-semibold text-accent-ink disabled:opacity-40">
+              Choose a picture…
+            </button>
+            <span className="text-soft">or drop one on the window, or use "Find similar" on any result</span>
+          </div>
+        )}
+        <Scope folders={available} ids={ids} onChange={setScope} />
+      </div>
+
+      {problem && (
+        <p role="alert" className="selectable border-b border-line bg-bad/10 px-4 py-2 text-bad">
+          {problem}
+        </p>
+      )}
+
+      <div className="flex min-h-0 flex-1">
+        {mode === "image" && picture && (
+          <QueryPanel picture={picture} region={region} onRegion={setRegion} sceneWeight={sceneWeight} onSceneWeight={setSceneWeight} objectsReady={models.models?.image_ready ?? false} />
+        )}
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {!ready && <div className="px-4">{models.models ? <ModelDownload state={models} /> : null}</div>}
+          {ready && available.length === 0 && <p className="p-8 text-center text-soft">Add a folder of pictures on the Folders screen to search it.</p>}
+          {ready && response && <Notes response={response} folders={folders} mode={mode} busy={busy} />}
+          {ready && !response && !busy && available.length > 0 && (
+            <p className="p-8 text-center text-soft">
+              {mode === "text" ? "Type what the picture shows: a place, a thing, a moment. Bengali and English both work." : "Choose a picture to find the same object, the same place or the same kind of scene."}
+            </p>
+          )}
+          {ready && !response && busy && <p className="p-8 text-center text-soft">Searching… the first search after starting the app waits for the model to load.</p>}
+          {ready && response && (
+            <div className="grid gap-3 p-4" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${TILE}px, 1fr))` }}>
+              {response.hits.map((h) => (
+                <Result key={`${h.folder_id}:${h.asset_id}`} hit={h} mode={mode} folder={folders.length > 1 ? folders.find((f) => f.id === h.folder_id)?.display_name : undefined} onSimilar={() => choose({ folder_id: h.folder_id, asset_id: h.asset_id })} />
+              ))}
+            </div>
+          )}
+          {ready && response && response.hits.length === 0 && !response.coverage.every((c) => c.excluded) && <p className="p-8 text-center text-soft">Nothing was found.</p>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Which folders are searched. */
+function Scope({ folders, ids, onChange }: { folders: Folder[]; ids: string[]; onChange: (ids: string[] | null) => void }) {
+  if (folders.length < 2) return null;
+  const all = ids.length === folders.length;
+  return (
+    <details className="relative">
+      <summary className="cursor-pointer list-none rounded-md border border-line px-3 py-1.5 text-soft hover:bg-ink/5">
+        In {all ? "all folders" : ids.length === 1 ? folders.find((f) => f.id === ids[0])?.display_name : `${ids.length} folders`} ▾
+      </summary>
+      <div className="absolute right-0 z-10 mt-1 flex min-w-56 flex-col gap-1 rounded-md border border-line bg-panel p-2 shadow-lg">
+        {folders.map((f) => (
+          <label key={f.id} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 hover:bg-ink/5">
+            <input
+              type="checkbox"
+              className="accent-accent"
+              checked={ids.includes(f.id)}
+              onChange={(e) => {
+                const next = e.target.checked ? [...ids, f.id] : ids.filter((id) => id !== f.id);
+                onChange(next.length === folders.length ? null : next);
+              }}
+            />
+            <span className="truncate">{f.display_name}</span>
+          </label>
+        ))}
+      </div>
+    </details>
+  );
+}
+
+/** What the search covered: folders still being indexed, and folders left out with the reason. */
+function Notes({ response, folders, mode, busy }: { response: Response; folders: Folder[]; mode: Mode; busy: boolean }) {
+  const name = (id: string) => folders.find((f) => f.id === id)?.display_name ?? id;
+  const notes: { text: string; warn: boolean }[] = [];
+  for (const c of response.coverage) {
+    if (c.excluded) notes.push({ text: `${name(c.folder_id)}: ${c.excluded}`, warn: true });
+    else if (c.embedded < c.total) notes.push({ text: `${name(c.folder_id)}: ${count(c.embedded)} of ${count(c.total)} pictures are searchable so far. Scan the folder to index the rest.`, warn: false });
+    else if (mode === "image" && c.with_objects < c.total) notes.push({ text: `${name(c.folder_id)}: objects are recorded for ${count(c.with_objects)} of ${count(c.total)} pictures; the others are matched as whole scenes only.`, warn: false });
+  }
+  return (
+    <div className="px-4 pt-3 text-soft">
+      <p>
+        {count(response.hits.length)} {response.hits.length === 1 ? "picture" : "pictures"}
+        {response.hits.length === LIMIT ? " (the best 100)" : ""} · {Math.round(response.took_ms ?? 0)} ms{busy ? " · searching…" : ""}
+      </p>
+      {notes.map((n) => (
+        <p key={n.text} className={n.warn ? "text-warn" : ""}>
+          {n.text}
+        </p>
+      ))}
+    </div>
+  );
+}
+
+const listName: Record<string, string> = { words: "the words", object: "same object or place", scene: "same kind of scene" };
+
+function Result({ hit, mode, folder, onSimilar }: { hit: Hit; mode: Mode; folder: string | undefined; onSimilar: () => void }) {
+  const name = hit.rel_path.slice(hit.rel_path.lastIndexOf("/") + 1);
+  // The whole picture is shown, not a square cut, so the object's box lands where it belongs.
+  const scale = 1 / Math.max(hit.width, hit.height, 1);
+  const w = `${100 * hit.width * scale}%`;
+  const h = `${100 * hit.height * scale}%`;
+  const box = hit.bbox?.length === 4 ? (hit.bbox as number[]) : null;
+  const why = hit.why.map((r) => `${listName[r.list] ?? r.list}: place ${r.rank}${r.object ? ` (${r.object})` : ""}`);
+  const reason =
+    mode === "text"
+      ? box && hit.object
+        ? `matches most at the ${hit.object}`
+        : ""
+      : hit.why.map((r) => (r.list === "object" ? `same object #${r.rank}` : `same scene #${r.rank}`)).join(" · ");
+  const caption = [folder, day(hit.taken_at), hit.place].filter(Boolean).join(" · ");
+  return (
+    <figure className="group m-0 min-w-0">
+      <div
+        onDoubleClick={() => commands.revealInExplorer(hit.folder_id, hit.rel_path)}
+        title={`${hit.rel_path}\n${hit.width} × ${hit.height}\n${why.join("\n")}${hit.also.length ? `\nAlso at: ${hit.also.join(", ")}` : ""}\nDouble-click to show the file`}
+        className="relative flex aspect-square items-center justify-center overflow-hidden rounded bg-ink/5"
+      >
+        <div className="relative" style={{ width: w, height: h }}>
+          <img src={convertFileSrc(hit.thumb)} alt={name} loading="lazy" decoding="async" draggable={false} className="h-full w-full" />
+          {box && (
+            <div
+              className="pointer-events-none absolute rounded-sm border-2 border-accent shadow-[0_0_0_1px_rgba(0,0,0,0.5)]"
+              style={{ left: `${100 * box[0]}%`, top: `${100 * box[1]}%`, width: `${100 * (box[2] - box[0])}%`, height: `${100 * (box[3] - box[1])}%` }}
+            />
+          )}
+        </div>
+        <button onClick={onSimilar} className="absolute bottom-1 right-1 rounded bg-black/70 px-2 py-1 text-xs text-white opacity-0 focus-visible:opacity-100 group-hover:opacity-100">
+          Find similar
+        </button>
+      </div>
+      <figcaption className="mt-1 text-xs text-soft">
+        <span className="block truncate">{name}</span>
+        {caption && <span className="block truncate">{caption}</span>}
+        {reason && <span className="block truncate text-accent">{reason}</span>}
+      </figcaption>
+    </figure>
+  );
+}
+
+/** The query picture, the objects found in it, and the slider between the two signals. */
+function QueryPanel(props: { picture: QueryPicture; region: number[] | null; onRegion: (r: number[] | null) => void; sceneWeight: number; onSceneWeight: (w: number) => void; objectsReady: boolean }) {
+  const { picture, region, onRegion, sceneWeight, onSceneWeight, objectsReady } = props;
+  const same = (a: number[] | null, b: (number | null)[]) => a != null && a.every((v, i) => v === b[i]);
+  return (
+    <aside className="flex w-80 shrink-0 flex-col gap-3 overflow-y-auto border-r border-line p-4">
+      <div className="relative self-center">
+        <img src={convertFileSrc(picture.preview)} alt={picture.name} draggable={false} className="block max-h-80 max-w-full rounded" />
+        {picture.objects.map((o, i) => {
+          const b = o.bbox as number[];
+          const on = same(region, o.bbox);
+          return (
+            <button
+              key={i}
+              onClick={() => onRegion(on ? null : b)}
+              title={`Search for this ${o.class_name} only`}
+              aria-pressed={on}
+              className={`absolute rounded-sm border-2 ${on ? "border-accent bg-accent/20" : "border-white/80 hover:border-accent"} shadow-[0_0_0_1px_rgba(0,0,0,0.5)]`}
+              style={{ left: `${100 * b[0]}%`, top: `${100 * b[1]}%`, width: `${100 * (b[2] - b[0])}%`, height: `${100 * (b[3] - b[1])}%` }}
+            />
+          );
+        })}
+      </div>
+      <p className="selectable truncate text-soft" title={picture.name}>
+        {picture.name} · {picture.width} × {picture.height}
+      </p>
+      {picture.objects.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          <button onClick={() => onRegion(null)} aria-pressed={region == null} className={`rounded-full border px-2.5 py-0.5 ${region == null ? "border-accent bg-accent/15 text-accent" : "border-line text-soft hover:bg-ink/5"}`}>
+            Whole picture
+          </button>
+          {picture.objects.map((o, i) => {
+            const on = same(region, o.bbox);
+            return (
+              <button key={i} onClick={() => onRegion(on ? null : (o.bbox as number[]))} aria-pressed={on} className={`rounded-full border px-2.5 py-0.5 ${on ? "border-accent bg-accent/15 text-accent" : "border-line text-soft hover:bg-ink/5"}`}>
+                {o.class_name}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {!objectsReady && <p className="text-warn">The object models are not downloaded yet, so pictures are matched as whole scenes only.</p>}
+      <label className="flex flex-col gap-1">
+        <span className="flex justify-between text-soft">
+          <span>Same object or place</span>
+          <span>Same kind of scene</span>
+        </span>
+        <input type="range" min={0} max={1} step={0.05} value={sceneWeight} onChange={(e) => onSceneWeight(Number(e.target.value))} className="accent-accent" aria-label="Balance between the same object and the same kind of scene" />
+      </label>
+      <p className="text-soft">Click a box or a name to search for that object alone.</p>
+    </aside>
+  );
+}

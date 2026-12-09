@@ -1,13 +1,20 @@
 //! Cataloguing a folder: scan, guard, decode, write. Stages are threads joined by bounded
-//! channels, with one writer. No model runs here yet (Phase 2 adds the embedding stages).
+//! channels, with one writer.
+//!
+//! A run has three stages. *Catalogue* walks the folder; a new picture is decoded once, and
+//! from that one decode come its thumbnail and, with the models installed, its whole-picture
+//! vector, so search by text works as far as the walk has come. *Vectors* does the same for
+//! pictures catalogued before the models were there. *Objects* then reads each picture again
+//! at full size for the detector and the vectors that search by image needs.
 pub mod decode;
 pub mod geocode;
 
 use anyhow::Result;
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, bounded};
 use decode::{DecodeError, Decoded};
-use smriti_core::{FileKind, PIPELINE_VERSION, Progress, RunState, SkippedCount, near_duplicate};
-use smriti_store::{IndexDb, KnownFile, NewAsset, WriterLock, thumb_path};
+use smriti_core::{FileKind, PIPELINE_VERSION, Progress, RunState, SkippedCount, Stage, near_duplicate, select_objects};
+use smriti_inference::{Engine, Kind, Priority, prep};
+use smriti_store::{IndexDb, KnownFile, NewAsset, NewObject, Pending, VecWriter, WriterLock, ensure_cache, thumb_path};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -60,7 +67,9 @@ enum Out {
     /// Known content at this path. `asset` is None while that content is still being decoded
     /// by another worker in this run.
     Link { rel: String, size: i64, mtime: i64, hash: String, asset: Option<i64> },
-    New { rel: String, size: i64, mtime: i64, hash: String, result: std::result::Result<Box<Decoded>, String> },
+    New { rel: String, size: i64, mtime: i64, hash: String, result: std::result::Result<Box<Decoded>, String>, sem_vec: Option<Vec<f32>> },
+    /// The picture encoder could not run; the pictures stay catalogued and wait for it.
+    ModelDown(String),
     CodecMissing { rel: String },
     /// The file could not be read at all: nothing is recorded, a later scan tries again.
     Unreadable { rel: String, message: String },
@@ -70,9 +79,8 @@ enum Out {
 /// Catalogue `root` into the index at `index_dir`. Returns when the run is done or cancelled;
 /// `on_progress` is called about ten times a second and once at the end. A cancelled or
 /// crashed run leaves every asset either complete or absent, and the next run resumes.
-/// With a `geocoder`, new pictures that carry coordinates get a place, and so do earlier ones
-/// that were catalogued without it.
-pub fn index_folder(folder_id: &str, root: &Path, index_dir: &Path, geocoder: Option<&geocode::Geocoder>, control: &Control, on_progress: &mut dyn FnMut(&Progress)) -> Result<Progress> {
+pub fn index_folder(folder_id: &str, root: &Path, index_dir: &Path, options: &Options, control: &Control, on_progress: &mut dyn FnMut(&Progress)) -> Result<Progress> {
+    let geocoder = options.geocoder;
     anyhow::ensure!(root.is_dir(), "the folder {} is not there", root.display());
     let _lock = WriterLock::acquire(index_dir)?;
     let mut ix = IndexDb::open(index_dir)?;
@@ -87,6 +95,12 @@ pub fn index_folder(folder_id: &str, root: &Path, index_dir: &Path, geocoder: Op
     }
 
     let workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).saturating_sub(1).max(1);
+    // With the picture encoder installed, vectors are written as the pictures are catalogued.
+    let mut spaces = match options.engine.filter(|e| e.files_installed(&[Kind::SemImage])) {
+        Some(engine) => Some(Spaces::open(&mut ix, engine)?),
+        None => None,
+    };
+    let embedder = spaces.as_ref().and(options.engine);
     let (job_tx, job_rx) = bounded::<Job>(workers * 4);
     let (out_tx, out_rx) = bounded::<Out>(256);
     let mut progress = Progress::new(folder_id);
@@ -101,7 +115,7 @@ pub fn index_folder(folder_id: &str, root: &Path, index_dir: &Path, geocoder: Op
         }
         for _ in 0..workers {
             let (job_rx, out_tx, hashes) = (job_rx.clone(), out_tx.clone(), hashes.clone());
-            scope.spawn(move || work(index_dir, control, job_rx, out_tx, &hashes));
+            scope.spawn(move || work(index_dir, control, embedder, job_rx, out_tx, &hashes));
         }
         drop((job_rx, out_tx));
 
@@ -150,8 +164,9 @@ pub fn index_folder(folder_id: &str, root: &Path, index_dir: &Path, geocoder: Op
                         progress.message = Some(format!("{rel}: {message}"));
                         seen.insert(rel);
                     }
-                    Some(Out::New { rel, size, mtime, hash, result }) => {
-                        let mut asset = NewAsset { file_hash: hash.clone(), ..Default::default() };
+                    Some(Out::ModelDown(message)) => progress.message = Some(message),
+                    Some(Out::New { rel, size, mtime, hash, result, sem_vec }) => {
+                        let mut asset = NewAsset { file_hash: hash.clone(), sem_vec, ..Default::default() };
                         match result {
                             Ok(d) => {
                                 let shape = d.width as f32 / d.height as f32;
@@ -176,7 +191,12 @@ pub fn index_folder(folder_id: &str, root: &Path, index_dir: &Path, geocoder: Op
                                 progress.errors += 1;
                             }
                         }
-                        let id = ix.add_asset(&asset, PIPELINE_VERSION, &rel, size, mtime)?;
+                        let added = ix.add_asset(&asset, PIPELINE_VERSION, &rel, size, mtime)?;
+                        let id = added.asset_id;
+                        if let (Some(item), Some(v), Some(sp)) = (added.whole_item, &asset.sem_vec, spaces.as_mut()) {
+                            sp.sem.append(item, id, -1, v)?;
+                            progress.vectors_done += 1;
+                        }
                         if let (Some(p), Some(w), Some(h), None) = (asset.phash, asset.width, asset.height, asset.canonical_asset_id) {
                             phashes.push((id, p, w as f32 / h as f32));
                         }
@@ -225,9 +245,258 @@ pub fn index_folder(folder_id: &str, root: &Path, index_dir: &Path, geocoder: Op
     })?;
 
     progress.scanning = false;
+    if let (Some(engine), Some(spaces)) = (options.engine, spaces.as_mut())
+        && !control.cancelled()
+    {
+        model_stages(&mut ix, root, engine, spaces, options.max_objects, control, &mut progress, on_progress).inspect_err(|e| {
+            progress.state = RunState::Failed;
+            progress.message = Some(format!("{e:#}"));
+            on_progress(&progress);
+        })?;
+    }
     progress.state = if control.cancelled() { RunState::Cancelled } else { RunState::Done };
     on_progress(&progress);
     Ok(progress)
+}
+
+/// What a run may use besides the folder itself.
+#[derive(Default)]
+pub struct Options<'a> {
+    /// New pictures that carry coordinates get a place, and so do earlier ones catalogued
+    /// without the table.
+    pub geocoder: Option<&'a geocode::Geocoder>,
+    /// The models. Without them, or before their files are downloaded, the run catalogues only.
+    pub engine: Option<&'a Engine>,
+    /// Objects kept per picture; 0 means the default.
+    pub max_objects: usize,
+}
+
+/// The two vector files of an index, open for appending.
+struct Spaces {
+    sem: VecWriter,
+    inst: VecWriter,
+}
+
+impl Spaces {
+    /// Check that the index was written with the models now in use, and open its vector
+    /// files. An index written with other models has its vectors cleared: they are of another
+    /// size and meaning, and the pictures are embedded again.
+    fn open(ix: &mut IndexDb, engine: &Engine) -> Result<Spaces> {
+        let (sem_tag, inst_tag) = (engine.space_tag(Kind::SemImage)?, engine.space_tag(Kind::Inst)?);
+        let (sem_dim, inst_dim) = (engine.dim(Kind::SemImage), engine.dim(Kind::Inst));
+        let differs = |space: Option<(String, usize)>, tag: &str| space.is_some_and(|(model, _)| model != tag);
+        if differs(ix.space("sem")?, &sem_tag) || differs(ix.space("inst")?, &inst_tag) {
+            ix.clear_vectors()?;
+        }
+        ix.set_space("sem", &sem_tag, sem_dim)?;
+        ix.set_space("inst", &inst_tag, inst_dim)?;
+        ix.set_meta("profile", engine.config().profile.name())?;
+        Ok(Spaces { sem: VecWriter::open(&ensure_cache(ix, "sem", sem_dim)?, sem_dim)?, inst: VecWriter::open(&ensure_cache(ix, "inst", inst_dim)?, inst_dim)? })
+    }
+}
+
+/// What a worker found for one picture in a model stage.
+enum Outcome<T> {
+    Done(T),
+    /// Nothing to record; the picture stays as it is (its codec is missing, say).
+    Skip,
+    /// This file's own fault: recorded, and not tried again.
+    BadFile(String),
+    /// A model could not run: the stage stops, the pictures wait.
+    ModelDown(String),
+}
+
+/// Read a catalogued picture again, upright and at full size.
+fn reopen(root: &Path, rel: &str) -> std::result::Result<image::RgbImage, Outcome<std::convert::Infallible>> {
+    let abs = root.join(rel);
+    let kind = FileKind::of(abs.extension().and_then(|e| e.to_str()).unwrap_or(""));
+    let bytes = std::fs::read(&abs).map_err(|_| Outcome::Skip)?;
+    decode::upright(&bytes, &abs, kind).map_err(|e| match e {
+        DecodeError::CodecMissing => Outcome::Skip,
+        DecodeError::Failed(m) => Outcome::BadFile(m),
+    })
+}
+
+/// Run `work` over `items` on a few threads and hand each result to `write` on this thread.
+/// Returns the reason when a model stopped working.
+fn each_pending<T: Send>(
+    items: Vec<Pending>,
+    control: &Control,
+    work: &(dyn Fn(&Pending) -> Outcome<T> + Sync),
+    write: &mut dyn FnMut(&Pending, Outcome<T>) -> Result<()>,
+) -> Result<Option<String>> {
+    // Each thread holds one full-size picture, so fewer threads than the catalogue uses.
+    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).saturating_sub(1).clamp(1, 6);
+    let (job_tx, job_rx) = bounded::<Pending>(threads * 2);
+    let (out_tx, out_rx) = bounded::<(Pending, Outcome<T>)>(threads * 2);
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|scope| -> Result<Option<String>> {
+        let stop = &stop;
+        scope.spawn(move || {
+            for item in items {
+                if stop.load(Ordering::Relaxed) || !control.proceed() || job_tx.send(item).is_err() {
+                    return;
+                }
+            }
+        });
+        for _ in 0..threads {
+            let (job_rx, out_tx) = (job_rx.clone(), out_tx.clone());
+            scope.spawn(move || {
+                for item in job_rx {
+                    if stop.load(Ordering::Relaxed) || !control.proceed() {
+                        continue;
+                    }
+                    let outcome = work(&item);
+                    if out_tx.send((item, outcome)).is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+        drop((job_rx, out_tx));
+        let mut down = None;
+        let mut failure = None;
+        for (item, outcome) in out_rx {
+            if let Outcome::ModelDown(message) = &outcome {
+                stop.store(true, Ordering::Relaxed);
+                down.get_or_insert(message.clone());
+                continue;
+            }
+            if failure.is_none()
+                && down.is_none()
+                && let Err(e) = write(&item, outcome)
+            {
+                stop.store(true, Ordering::Relaxed);
+                failure = Some(e);
+            }
+        }
+        match failure {
+            Some(e) => Err(e),
+            None => Ok(down),
+        }
+    })
+}
+
+struct Objects {
+    whole_inst: Vec<f32>,
+    objects: Vec<NewObject>,
+}
+
+/// The Vectors and Objects stages.
+#[allow(clippy::too_many_arguments)]
+fn model_stages(ix: &mut IndexDb, root: &Path, engine: &Engine, spaces: &mut Spaces, max_objects: usize, control: &Control, progress: &mut Progress, on_progress: &mut dyn FnMut(&Progress)) -> Result<()> {
+    let mut last = Instant::now();
+    let stats = ix.stats()?;
+    (progress.vectors_done, progress.vectors_total) = (stats.embedded, stats.to_embed);
+    (progress.objects_done, progress.objects_total) = (stats.with_objects, stats.to_embed);
+
+    let waiting = ix.pending(false)?;
+    if !waiting.is_empty() {
+        progress.stage = Stage::Vectors;
+        on_progress(progress);
+        let work = |item: &Pending| -> Outcome<Vec<f32>> {
+            let img = match reopen(root, &item.rel_path) {
+                Ok(img) => img,
+                Err(Outcome::BadFile(m)) => return Outcome::BadFile(m),
+                Err(_) => return Outcome::Skip,
+            };
+            match engine.embed_image(Priority::Indexing, prep::sem(&img)) {
+                Ok(v) => Outcome::Done(v),
+                Err(e) => Outcome::ModelDown(format!("{e:#}")),
+            }
+        };
+        let down = each_pending(waiting, control, &work, &mut |item, outcome| {
+            match outcome {
+                Outcome::Done(v) => {
+                    let id = ix.set_whole_vec(item.asset_id, &v)?;
+                    spaces.sem.append(id, item.asset_id, -1, &v)?;
+                    progress.vectors_done += 1;
+                }
+                Outcome::BadFile(m) => {
+                    ix.visual_failed(item.asset_id, false, &m)?;
+                    progress.vectors_total = progress.vectors_total.saturating_sub(1);
+                }
+                Outcome::Skip | Outcome::ModelDown(_) => {}
+            }
+            progress.state = if control.paused() { RunState::Paused } else { RunState::Running };
+            if last.elapsed() >= Duration::from_millis(100) {
+                on_progress(progress);
+                last = Instant::now();
+            }
+            Ok(())
+        })?;
+        if let Some(message) = down {
+            progress.message = Some(message);
+            return Ok(());
+        }
+    }
+
+    if control.cancelled() || !engine.files_installed(&[Kind::Detector, Kind::Inst]) {
+        return Ok(());
+    }
+    let waiting = ix.pending(true)?;
+    if waiting.is_empty() {
+        return Ok(());
+    }
+    progress.stage = Stage::Objects;
+    progress.objects_total = progress.vectors_done;
+    on_progress(progress);
+    let cap = if max_objects == 0 { smriti_core::MAX_OBJECTS } else { max_objects };
+    let work = |item: &Pending| -> Outcome<Objects> {
+        let img = match reopen(root, &item.rel_path) {
+            Ok(img) => img,
+            Err(Outcome::BadFile(m)) => return Outcome::BadFile(m),
+            Err(_) => return Outcome::Skip,
+        };
+        let run = || -> Result<Objects> {
+            let found = select_objects(engine.detect(Priority::Indexing, prep::detector(&img))?, cap);
+            let whole_inst = engine.embed_instance(Priority::Indexing, prep::inst(&img))?;
+            let mut objects = Vec::with_capacity(found.len());
+            for d in found {
+                let crop = prep::crop(&img, d.bbox);
+                objects.push(NewObject {
+                    sem_vec: engine.embed_image(Priority::Indexing, prep::sem(&crop))?,
+                    inst_vec: engine.embed_instance(Priority::Indexing, prep::inst(&crop))?,
+                    class_name: d.class_name,
+                    score: d.score,
+                    bbox: d.bbox,
+                });
+            }
+            Ok(Objects { whole_inst, objects })
+        };
+        match run() {
+            Ok(o) => Outcome::Done(o),
+            Err(e) => Outcome::ModelDown(format!("{e:#}")),
+        }
+    };
+    let down = each_pending(waiting, control, &work, &mut |item, outcome| {
+        match outcome {
+            Outcome::Done(o) => {
+                let ids = ix.add_objects(item.asset_id, &o.whole_inst, &o.objects)?;
+                spaces.inst.append(ids[0], item.asset_id, -1, &o.whole_inst)?;
+                for (n, (id, object)) in ids[1..].iter().zip(&o.objects).enumerate() {
+                    spaces.sem.append(*id, item.asset_id, n as i32, &object.sem_vec)?;
+                    spaces.inst.append(*id, item.asset_id, n as i32, &object.inst_vec)?;
+                }
+                progress.objects_done += 1;
+            }
+            Outcome::BadFile(m) => {
+                ix.visual_failed(item.asset_id, true, &m)?;
+                progress.objects_total = progress.objects_total.saturating_sub(1);
+            }
+            Outcome::Skip | Outcome::ModelDown(_) => {}
+        }
+        progress.state = if control.paused() { RunState::Paused } else { RunState::Running };
+        if last.elapsed() >= Duration::from_millis(100) {
+            on_progress(progress);
+            last = Instant::now();
+        }
+        Ok(())
+    })?;
+    if let Some(message) = down {
+        progress.message = Some(message);
+    }
+    Ok(())
 }
 
 /// Walk the folder. Level one of the guard: a file with the path, size and time of the last
@@ -283,7 +552,7 @@ fn mtime_seconds(m: &std::fs::Metadata) -> i64 {
 
 /// Levels two and three of the guard, for one file at a time: hash the bytes, and decode only
 /// content that no asset has yet.
-fn work(index_dir: &Path, control: &Control, jobs: Receiver<Job>, out: Sender<Out>, hashes: &Mutex<HashMap<String, Option<i64>>>) {
+fn work(index_dir: &Path, control: &Control, engine: Option<&Engine>, jobs: Receiver<Job>, out: Sender<Out>, hashes: &Mutex<HashMap<String, Option<i64>>>) {
     for job in jobs {
         if !control.proceed() {
             // Drain the queue so the scanner is never left blocked on a full channel.
@@ -310,9 +579,23 @@ fn work(index_dir: &Path, control: &Control, jobs: Receiver<Job>, out: Sender<Ou
         };
         let message = match claimed {
             Some(asset) => Out::Link { rel, size, mtime, hash, asset },
-            None => match decode::decode(&bytes, &abs, kind).and_then(|d| write_thumb(index_dir, &hash, &d).map(|_| d)) {
-                Ok(d) => Out::New { rel, size, mtime, hash, result: Ok(Box::new(d)) },
-                Err(DecodeError::Failed(message)) => Out::New { rel, size, mtime, hash, result: Err(message) },
+            None => match decode::decode(&bytes, &abs, kind, engine.is_some()).and_then(|d| write_thumb(index_dir, &hash, &d).map(|_| d)) {
+                Ok(mut d) => {
+                    // The vector is made here, from this decode. If the model cannot run, the
+                    // picture is catalogued without it and a later run adds the vector.
+                    let sem_vec = match (engine, d.sem_pixels.take()) {
+                        (Some(engine), Some(pixels)) => match engine.embed_image(Priority::Indexing, pixels) {
+                            Ok(v) => Some(v),
+                            Err(e) => {
+                                let _ = out.send(Out::ModelDown(format!("{e:#}")));
+                                None
+                            }
+                        },
+                        _ => None,
+                    };
+                    Out::New { rel, size, mtime, hash, result: Ok(Box::new(d)), sem_vec }
+                }
+                Err(DecodeError::Failed(message)) => Out::New { rel, size, mtime, hash, result: Err(message), sem_vec: None },
                 Err(DecodeError::CodecMissing) => {
                     hashes.lock().unwrap().remove(&hash);
                     Out::CodecMissing { rel }
@@ -345,7 +628,7 @@ mod tests {
     }
 
     fn run(root: &Path, index: &Path) -> Progress {
-        index_folder("t", root, index, None, &Control::default(), &mut |_| {}).unwrap()
+        index_folder("t", root, index, &Options::default(), &Control::default(), &mut |_| {}).unwrap()
     }
 
     #[test]
@@ -388,7 +671,7 @@ mod tests {
         std::fs::remove_file(root.join("a.jpg")).unwrap();
         let control = Control::default();
         control.cancel();
-        let p = index_folder("t", &root, &index, None, &control, &mut |_| {}).unwrap();
+        let p = index_folder("t", &root, &index, &Options::default(), &control, &mut |_| {}).unwrap();
         assert_eq!(p.state, RunState::Cancelled);
         assert!(!IndexDb::open(&index).unwrap().known_files().unwrap()["a.jpg"].missing);
         // The same run, not cancelled, does notice the file is gone.

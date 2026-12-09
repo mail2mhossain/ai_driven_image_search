@@ -4,12 +4,14 @@ import { commands, type Folder_Serialize as Folder, type Progress_Serialize as P
 import Folders from "./Folders";
 import { active } from "./format";
 import Gallery from "./Gallery";
+import { useModels } from "./Models";
+import Search from "./Search";
 import SettingsScreen from "./Settings";
 
-type Screen = "gallery" | "folders" | "settings";
+type Screen = "search" | "gallery" | "folders" | "settings";
 
 export default function App() {
-  const [screen, setScreen] = useState<Screen>("gallery");
+  const [screen, setScreen] = useState<Screen>("search");
   const [folders, setFolders] = useState<Folder[] | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [progress, setProgress] = useState<Record<string, Progress>>({});
@@ -17,6 +19,7 @@ export default function App() {
   const [versions, setVersions] = useState<Record<string, number>>({});
   const [problem, setProblem] = useState<string | null>(null);
   const lastBump = useRef<Record<string, number>>({});
+  const models = useModels();
 
   const bump = useCallback((id: string) => setVersions((v) => ({ ...v, [id]: (v[id] ?? 0) + 1 })), []);
   const refreshFolders = useCallback(() => commands.listFolders().then(setFolders).catch((e) => setProblem(String(e))), []);
@@ -50,6 +53,7 @@ export default function App() {
         if (!active(p)) {
           bump(id);
           refreshFolders();
+          models.refresh();
         } else if (now - (lastBump.current[id] ?? 0) > 3000) {
           // While a scan runs, show what it has added so far every few seconds.
           lastBump.current[id] = now;
@@ -58,7 +62,7 @@ export default function App() {
       };
       commands.startIndexing(id, channel).catch((e) => setProblem(String(e)));
     },
-    [bump, refreshFolders],
+    [bump, refreshFolders, models.refresh],
   );
 
   if (!folders || !settings) return null;
@@ -81,6 +85,7 @@ export default function App() {
           স্মৃতি <span className="font-normal text-soft">Smriti</span>
         </div>
         <nav className="flex gap-1">
+          {tab("search", "Search")}
           {tab("gallery", "Gallery")}
           {tab("folders", "Folders")}
           {tab("settings", "Settings")}
@@ -88,10 +93,10 @@ export default function App() {
         <div className="flex-1" />
         {running.length > 0 && (
           <button onClick={() => setScreen("folders")} className="text-soft hover:text-ink">
-            Scanning {running.map((p) => folders.find((f) => f.id === p.folder_id)?.display_name).join(", ")}…
+            Indexing {running.map((p) => folders.find((f) => f.id === p.folder_id)?.display_name).join(", ")}…
           </button>
         )}
-        {folders.length > 0 && (
+        {folders.length > 0 && screen === "gallery" && (
           <label className="flex items-center gap-2 text-soft">
             Folder
             <select
@@ -120,6 +125,8 @@ export default function App() {
       )}
 
       <main className="min-h-0 flex-1">
+        {/* Search stays mounted, so a query and its results survive a visit to another screen. */}
+        <Search folders={folders} models={models} visible={screen === "search"} versions={versions} />
         {screen === "gallery" &&
           (selected ? (
             <Gallery key={selected.id} folder={selected} version={versions[selected.id] ?? 0} progress={progress[selected.id]} onScan={() => scan(selected.id)} />
@@ -141,7 +148,7 @@ export default function App() {
             onProblem={setProblem}
           />
         )}
-        {screen === "settings" && <SettingsScreen settings={settings} onChange={(s) => commands.setSettings(s).then(setSettings)} />}
+        {screen === "settings" && <SettingsScreen settings={settings} models={models} onChange={(s) => commands.setSettings(s).then(setSettings).then(models.refresh)} />}
       </main>
 
       {/* Required on every screen: it lives in the frame, outside <main>. */}

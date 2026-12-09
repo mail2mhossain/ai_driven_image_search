@@ -41,6 +41,20 @@ export const commands = {
 	getSettings: (options?: InvokeOptions) => __TAURI_INVOKE<Settings_Serialize>("get_settings", undefined, options),
 	/** Save the settings the UI owns. The window's place and size are kept by the app itself. */
 	setSettings: (settings: Settings_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Settings_Serialize>("set_settings", { settings }, options),
+	/** Which model files are installed, what is still to download, and how each model runs. */
+	modelsStatus: (options?: InvokeOptions) => __TAURI_INVOKE<ModelsStatus_Serialize>("models_status", undefined, options),
+	/**
+	 * Fetch the model files of the profile in use that are not installed yet, the ones search
+	 * by text needs first. A stopped download continues where it was.
+	 */
+	downloadModels: (onProgress: Channel<DownloadProgress_Serialize>, options?: InvokeOptions) => __TAURI_INVOKE<null>("download_models", { onProgress }, options),
+	cancelDownload: (options?: InvokeOptions) => __TAURI_INVOKE<void>("cancel_download", undefined, options),
+	/** Search by text in the given folders, in English or Bengali. */
+	searchText: (query: string, folderIds: string[], limit: number, options?: InvokeOptions) => __TAURI_INVOKE<SearchResponse_Serialize>("search_text", { query, folderIds, limit }, options),
+	/** Open a query picture: a small copy for the window to show, and the objects found in it. */
+	openQueryPicture: (query: ImageQuery_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<QueryPicture>("open_query_picture", { query }, options),
+	/** Search by image in the given folders. */
+	searchImage: (query: ImageQuery_Deserialize, folderIds: string[], limit: number, options?: InvokeOptions) => __TAURI_INVOKE<SearchResponse_Serialize>("search_image", { query, folderIds, limit }, options),
 };
 
 /** Built-in Tauri events */
@@ -80,6 +94,90 @@ export const tauriEvents = {
 };
 
 /* Types */
+/**  How much of a folder a search could look at. */
+export type Coverage = Coverage_Serialize | Coverage_Deserialize;
+
+/**  How much of a folder a search could look at. */
+export type Coverage_Deserialize = {
+	folder_id: string,
+	/**  Pictures search by text covers, and how many there will be. */
+	embedded: number,
+	total: number,
+	/**  Pictures search by image covers fully (objects recorded). */
+	with_objects: number,
+	/**  Why the folder was left out of this search, if it was. */
+	excluded?: string | null,
+};
+
+/**  How much of a folder a search could look at. */
+export type Coverage_Serialize = {
+	folder_id: string,
+	/**  Pictures search by text covers, and how many there will be. */
+	embedded: number,
+	total: number,
+	/**  Pictures search by image covers fully (objects recorded). */
+	with_objects: number,
+	/**  Why the folder was left out of this search, if it was. */
+	excluded: string | null,
+};
+
+/**  An object the detector found. The box is in 0..1 coordinates of the upright picture. */
+export type Detection = {
+	class_name: string,
+	score: number | null,
+	/**  x1, y1, x2, y2. */
+	bbox: [(number | null), (number | null), (number | null), (number | null)],
+};
+
+export type DownloadProgress = DownloadProgress_Serialize | DownloadProgress_Deserialize;
+
+export type DownloadProgress_Deserialize = {
+	state: RunState,
+	/**  The file being fetched. */
+	file: string,
+	/**  Bytes on disk of all the profile's files, and their total. */
+	done_bytes: number | null,
+	total_bytes: number | null,
+	message?: string | null,
+};
+
+export type DownloadProgress_Serialize = {
+	state: RunState,
+	/**  The file being fetched. */
+	file: string,
+	/**  Bytes on disk of all the profile's files, and their total. */
+	done_bytes: number | null,
+	total_bytes: number | null,
+	message: string | null,
+};
+
+/**  One model as Settings shows it. */
+export type EngineModel = EngineModel_Serialize | EngineModel_Deserialize;
+
+/**  One model as Settings shows it. */
+export type EngineModel_Deserialize = {
+	name: string,
+	/**  "not downloaded", "not loaded", "loading", "ready" or "failed". */
+	state: string,
+	/**  "gpu" or "cpu", once loaded. */
+	device?: string | null,
+	/**  The self-test on this PC: passed, or not run because there is no reference. */
+	self_test?: boolean | null,
+	note?: string | null,
+};
+
+/**  One model as Settings shows it. */
+export type EngineModel_Serialize = {
+	name: string,
+	/**  "not downloaded", "not loaded", "loading", "ready" or "failed". */
+	state: string,
+	/**  "gpu" or "cpu", once loaded. */
+	device: string | null,
+	/**  The self-test on this PC: passed, or not run because there is no reference. */
+	self_test: boolean | null,
+	note: string | null,
+};
+
 export type FileError = {
 	rel_path: string,
 	message: string,
@@ -95,6 +193,12 @@ export type FolderStats = {
 	/**  Assets recorded as a near-duplicate of another. */
 	aliases: number,
 	errors: number,
+	/**  Assets with their whole-picture vector: what search by text covers. */
+	embedded: number,
+	/**  Assets whose objects are recorded too: what search by image covers. */
+	with_objects: number,
+	/**  Assets that can be embedded at all (decoded, not an alias). */
+	to_embed: number,
 	/**  Files the scanner counted and did not decode, by type: "raw", "video", "heic". */
 	skipped: SkippedCount[],
 	/**  Bytes of the index directory. */
@@ -206,6 +310,82 @@ export type HardwareInfo_Serialize = {
 	heic_hint: string,
 };
 
+/**  Where the query picture of a search by image comes from. */
+export type ImageQuery = ImageQuery_Serialize | ImageQuery_Deserialize;
+
+/**  Where the query picture of a search by image comes from. */
+export type ImageQuery_Deserialize = {
+	/**  A picture file anywhere on the PC. */
+	path?: string | null,
+	/**  Or an indexed picture: its folder and asset. */
+	folder_id?: string | null,
+	asset_id?: number | null,
+	/**  Only this part of the picture is the query: x1 y1 x2 y2 in 0..1. */
+	region?: (number | null)[] | null,
+	/**  0 = the same object or place, 1 = the same kind of scene. */
+	scene_weight: number | null,
+};
+
+/**  Where the query picture of a search by image comes from. */
+export type ImageQuery_Serialize = {
+	/**  A picture file anywhere on the PC. */
+	path: string | null,
+	/**  Or an indexed picture: its folder and asset. */
+	folder_id: string | null,
+	asset_id: number | null,
+	/**  Only this part of the picture is the query: x1 y1 x2 y2 in 0..1. */
+	region: (number | null)[] | null,
+	/**  0 = the same object or place, 1 = the same kind of scene. */
+	scene_weight: number | null,
+};
+
+/**  A model file as Settings lists it. */
+export type ModelFileStatus = {
+	label: string,
+	bytes: number | null,
+	installed: boolean,
+};
+
+export type ModelsStatus = ModelsStatus_Serialize | ModelsStatus_Deserialize;
+
+export type ModelsStatus_Deserialize = {
+	profile: Profile,
+	/**  What this PC's graphics card suggests. */
+	proposed: Profile,
+	files: ModelFileStatus[],
+	missing_bytes: number | null,
+	/**  The files search by text needs are installed. */
+	text_ready: boolean,
+	/**  The files search by image needs are installed. */
+	image_ready: boolean,
+	models: EngineModel_Deserialize[],
+	download?: DownloadProgress_Deserialize | null,
+};
+
+export type ModelsStatus_Serialize = {
+	profile: Profile,
+	/**  What this PC's graphics card suggests. */
+	proposed: Profile,
+	files: ModelFileStatus[],
+	missing_bytes: number | null,
+	/**  The files search by text needs are installed. */
+	text_ready: boolean,
+	/**  The files search by image needs are installed. */
+	image_ready: boolean,
+	models: EngineModel_Serialize[],
+	download: DownloadProgress_Serialize | null,
+};
+
+/**
+ *  The set of models a folder is indexed with. It fixes the vector sizes, so folders on
+ *  different profiles cannot be searched together.
+ */
+export type Profile = 
+/**  SigLIP 2 So400m: the better one, most of all for Bengali. Needs a graphics card. */
+"standard" | 
+/**  SigLIP 2 B/16: smaller downloads, usable without a graphics card. */
+"light";
+
 export type Progress = Progress_Serialize | Progress_Deserialize;
 
 export type Progress_Deserialize = {
@@ -225,6 +405,16 @@ export type Progress_Deserialize = {
 	added: number,
 	errors: number,
 	message?: string | null,
+	stage: Stage,
+	/**
+	 *  Pictures with their whole-picture vector, of those that can have one. The total is 0
+	 *  until the folder walk has finished, or when the models are not installed.
+	 */
+	vectors_done: number,
+	vectors_total: number,
+	/**  Pictures whose objects are recorded. */
+	objects_done: number,
+	objects_total: number,
 };
 
 export type Progress_Serialize = {
@@ -244,9 +434,82 @@ export type Progress_Serialize = {
 	added: number,
 	errors: number,
 	message: string | null,
+	stage: Stage,
+	/**
+	 *  Pictures with their whole-picture vector, of those that can have one. The total is 0
+	 *  until the folder walk has finished, or when the models are not installed.
+	 */
+	vectors_done: number,
+	vectors_total: number,
+	/**  Pictures whose objects are recorded. */
+	objects_done: number,
+	objects_total: number,
+};
+
+/**  The query picture of a search by image, as the window shows it. */
+export type QueryPicture = {
+	name: string,
+	/**  A small copy the window can show whatever the file's format. */
+	preview: string,
+	width: number,
+	height: number,
+	/**  Objects found in it; one of them can be made the query. */
+	objects: Detection[],
 };
 
 export type RunState = "idle" | "running" | "paused" | "cancelled" | "done" | "failed";
+
+export type SearchHit = SearchHit_Serialize | SearchHit_Deserialize;
+
+export type SearchHit_Deserialize = {
+	folder_id: string,
+	asset_id: number,
+	rel_path: string,
+	thumb: string,
+	width: number,
+	height: number,
+	taken_at?: number | null,
+	place?: string | null,
+	/**  Other files holding the same or nearly the same picture. */
+	also: string[],
+	score: number | null,
+	/**  The matched object's box, x1 y1 x2 y2 in 0..1, when an object matched. */
+	bbox?: (number | null)[] | null,
+	object?: string | null,
+	why: WhyMatched_Deserialize[],
+};
+
+export type SearchHit_Serialize = {
+	folder_id: string,
+	asset_id: number,
+	rel_path: string,
+	thumb: string,
+	width: number,
+	height: number,
+	taken_at: number | null,
+	place: string | null,
+	/**  Other files holding the same or nearly the same picture. */
+	also: string[],
+	score: number | null,
+	/**  The matched object's box, x1 y1 x2 y2 in 0..1, when an object matched. */
+	bbox: (number | null)[] | null,
+	object: string | null,
+	why: WhyMatched_Serialize[],
+};
+
+export type SearchResponse = SearchResponse_Serialize | SearchResponse_Deserialize;
+
+export type SearchResponse_Deserialize = {
+	hits: SearchHit_Deserialize[],
+	coverage: Coverage_Deserialize[],
+	took_ms: number | null,
+};
+
+export type SearchResponse_Serialize = {
+	hits: SearchHit_Serialize[],
+	coverage: Coverage_Serialize[],
+	took_ms: number | null,
+};
 
 export type Settings = Settings_Serialize | Settings_Deserialize;
 
@@ -255,6 +518,10 @@ export type Settings_Deserialize = {
 	/**  The folder the gallery shows. */
 	selected_folder?: string | null,
 	window?: WindowState | null,
+	/**  The model profile. Absent: the one proposed for this PC. */
+	profile?: Profile | null,
+	/**  Objects kept per picture when a folder is indexed. */
+	max_objects?: number,
 };
 
 export type Settings_Serialize = {
@@ -262,11 +529,56 @@ export type Settings_Serialize = {
 	/**  The folder the gallery shows. */
 	selected_folder: string | null,
 	window: WindowState | null,
+	/**  The model profile. Absent: the one proposed for this PC. */
+	profile: Profile | null,
+	/**  Objects kept per picture when a folder is indexed. */
+	max_objects: number,
 };
 
 export type SkippedCount = {
 	kind: string,
 	count: number,
+};
+
+/**  What an indexing run is doing. */
+export type Stage = 
+/**
+ *  Finding files, making thumbnails, and (with the models installed) the whole-picture
+ *  vector of each new picture.
+ */
+"catalogue" | 
+/**  Whole-picture vectors for pictures catalogued earlier without one. */
+"vectors" | 
+/**  Objects in each picture, and the vectors that search by image needs. */
+"objects";
+
+/**  Why a result is in the list: where it stood in one of the lists that were combined. */
+export type WhyMatched = WhyMatched_Serialize | WhyMatched_Deserialize;
+
+/**  Why a result is in the list: where it stood in one of the lists that were combined. */
+export type WhyMatched_Deserialize = {
+	/**
+	 *  "words" (the query text against pictures), "scene" (same kind of picture) or
+	 *  "object" (the same object or place).
+	 */
+	list: string,
+	rank: number,
+	score: number | null,
+	/**  The detected object that matched, when it was not the whole picture. */
+	object?: string | null,
+};
+
+/**  Why a result is in the list: where it stood in one of the lists that were combined. */
+export type WhyMatched_Serialize = {
+	/**
+	 *  "words" (the query text against pictures), "scene" (same kind of picture) or
+	 *  "object" (the same object or place).
+	 */
+	list: string,
+	rank: number,
+	score: number | null,
+	/**  The detected object that matched, when it was not the whole picture. */
+	object: string | null,
 };
 
 /**  The main window as the user left it. Absent on first launch: the window opens maximized. */

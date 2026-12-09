@@ -77,7 +77,12 @@ function FolderCard({ folder, hardware, selected, progress, versions, onChanged,
   };
 
   const button = "rounded-md border border-line px-3 py-1.5 hover:bg-ink/5 disabled:opacity-40";
-  const percent = p && p.found > 0 ? Math.min(100, (100 * p.done) / p.found) : 0;
+  const [stageDone, stageTotal] = !p ? [0, 0] : p.stage === "vectors" ? [p.vectors_done, p.vectors_total] : p.stage === "objects" ? [p.objects_done, p.objects_total] : [p.done, p.found];
+  const percent = stageTotal > 0 ? Math.min(100, (100 * stageDone) / stageTotal) : 0;
+  const stageText = (q: Progress) =>
+    q.stage === "vectors"
+      ? `Preparing pictures for search by text: ${count(q.vectors_done)} of ${count(q.vectors_total)}. Search already covers the ones done.`
+      : `Finding the objects in each picture, for search by image: ${count(q.objects_done)} of ${count(q.objects_total)}`;
 
   return (
     <section className="rounded-lg border border-line bg-panel p-4">
@@ -102,7 +107,8 @@ function FolderCard({ folder, hardware, selected, progress, versions, onChanged,
         stats && (
           <p className="mt-3 text-soft">
             <b className="font-semibold text-ink">{count(stats.assets)}</b> pictures in {count(stats.files)} files
-            {stats.aliases > 0 && <> · {count(stats.aliases)} near-duplicates</>} · index {bytes(stats.index_bytes)} · last scanned {when(folder.last_indexed_at)}
+            {stats.aliases > 0 && <> · {count(stats.aliases)} near-duplicates</>}
+            {stats.to_embed > 0 && <> · {stats.embedded >= stats.to_embed ? "all searchable" : `${count(stats.embedded)} searchable`}{stats.with_objects < stats.to_embed ? `, objects in ${count(stats.with_objects)}` : ""}</>} · index {bytes(stats.index_bytes)} · last scanned {when(folder.last_indexed_at)}
           </p>
         )
       )}
@@ -121,7 +127,8 @@ function FolderCard({ folder, hardware, selected, progress, versions, onChanged,
             <div className={`h-full ${p.state === "failed" ? "bg-bad" : "bg-accent"} ${p.scanning && busy ? "animate-pulse opacity-50" : ""}`} style={{ width: `${(busy || p.state === "cancelled") && !p.scanning ? percent : 100}%` }} />
           </div>
           <p className="mt-1 text-soft">
-            {p.state === "running" && (p.scanning ? `Looking for pictures… ${count(p.found)} found, ${count(p.done)} done` : `${count(p.done)} of ${count(p.found)}`)}
+            {p.state === "running" && p.stage !== "catalogue" && stageText(p)}
+            {p.state === "running" && p.stage === "catalogue" && (p.scanning ? `Looking for pictures… ${count(p.found)} found, ${count(p.done)} done` : `${count(p.done)} of ${count(p.found)}`)}
             {p.state === "paused" && (p.scanning ? `Paused. ${count(p.found)} found so far, ${count(p.done)} done` : `Paused at ${count(p.done)} of ${count(p.found)}`)}
             {p.state === "cancelled" && `Stopped at ${count(p.done)} of ${count(p.found)}. The next scan continues from here.`}
             {p.state === "done" && `Scan finished: ${count(p.added)} new, ${count(p.linked)} moved or copied, ${count(p.unchanged)} unchanged${p.errors ? `, ${count(p.errors)} could not be read` : ""}.`}

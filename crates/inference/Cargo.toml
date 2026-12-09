@@ -6,6 +6,20 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+smriti-core.workspace = true
 # Same pin and API level as the Phase 0 spikes (ONNX Runtime 1.24.x). load-dynamic: the DLL
 # is chosen at run time by full path, never found by name.
-ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "directml", "api-24"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "half", "load-dynamic", "directml", "api-24"] }
+half = "2"
+toml = "0.9"
+tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
+image.workspace = true
+fast_image_resize = "5"
+crossbeam-channel = "0.5"
+sha2 = "0.10"
+ureq = "3"
+
+[dev-dependencies]
+tempfile = "3"

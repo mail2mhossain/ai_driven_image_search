@@ -61,6 +61,17 @@ CREATE TABLE extra_vecs (
   vec BLOB NOT NULL, PRIMARY KEY (space, owner_id)
 );
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);   -- active profile, scan counts
+", "
+-- Phase 2. Vectors are stored as 16-bit floats: the encoders are 16-bit models, search uses
+-- 16-bit vectors (Phase 0: same top result as 32-bit in 21 of 21 queries), and the index is
+-- half the size. visual_status covers the whole-picture vector, object_status the objects.
+ALTER TABLE assets ADD COLUMN object_status TEXT NOT NULL DEFAULT 'pending';   -- pending | done | error
+-- Counting the vectors of a space reads these small indexes, not the rows with the vectors.
+CREATE INDEX items_sem ON items(id) WHERE sem_vec IS NOT NULL;
+CREATE INDEX items_inst ON items(id) WHERE inst_vec IS NOT NULL;
+", "
+-- A result lists the other files holding nearly the same picture: found by this index.
+CREATE INDEX assets_canonical ON assets(canonical_asset_id) WHERE canonical_asset_id IS NOT NULL;
 "];
 
 /// Held by the one process that writes an index. A second writer is refused.
@@ -103,12 +114,59 @@ pub struct NewAsset {
     pub place_search: Option<String>,
     pub canonical_asset_id: Option<i64>,
     pub error: Option<String>,
+    /// The whole picture's SigLIP 2 vector, when the model ran during the decode.
+    pub sem_vec: Option<Vec<f32>>,
+}
+
+/// An asset waiting for a model, with one place it can be read from.
+pub struct Pending {
+    pub asset_id: i64,
+    pub rel_path: String,
+}
+
+/// A detected object about to be recorded.
+pub struct NewObject {
+    pub class_name: String,
+    pub score: f32,
+    pub bbox: [f32; 4],
+    pub sem_vec: Vec<f32>,
+    pub inst_vec: Vec<f32>,
+}
+
+/// A visual unit as search shows it.
+#[derive(Clone, Debug)]
+pub struct ItemInfo {
+    pub asset_id: i64,
+    /// -1 for the whole picture.
+    pub obj_idx: i64,
+    pub class_name: String,
+    pub bbox: Option<[f32; 4]>,
+}
+
+/// What a result tile needs about an asset.
+#[derive(Clone, Debug)]
+pub struct AssetInfo {
+    pub rel_path: String,
+    pub thumb: String,
+    pub width: u32,
+    pub height: u32,
+    pub taken_at: Option<i64>,
+    pub place: Option<String>,
+    /// Other files with the same or nearly the same picture.
+    pub also: Vec<String>,
+}
+
+pub fn f16_bytes(v: &[f32]) -> Vec<u8> {
+    v.iter().flat_map(|&x| half::f16::from_f32(x).to_le_bytes()).collect()
 }
 
 pub struct IndexDb {
     db: Connection,
     dir: PathBuf,
 }
+
+/// Called with item id, asset id, object number and the vector's bytes.
+pub type VectorVisitor<'a> = dyn FnMut(i64, i64, i64, &[u8]) -> Result<()> + 'a;
 
 impl IndexDb {
     pub fn open(index_dir: &Path) -> Result<IndexDb> {
@@ -146,28 +204,207 @@ impl IndexDb {
     }
 
     /// Record new content and the file it was found at, in one transaction.
-    pub fn add_asset(&mut self, a: &NewAsset, pipeline_version: &str, rel_path: &str, size: i64, mtime: i64) -> Result<i64> {
+    pub fn add_asset(&mut self, a: &NewAsset, pipeline_version: &str, rel_path: &str, size: i64, mtime: i64) -> Result<Added> {
         let tx = self.db.transaction()?;
-        let status = if a.error.is_some() { "error" } else if a.canonical_asset_id.is_some() { "alias" } else { "pending" };
+        let embed = a.sem_vec.as_ref().filter(|_| a.error.is_none() && a.canonical_asset_id.is_none());
+        let status = if a.error.is_some() { "error" } else if a.canonical_asset_id.is_some() { "alias" } else if embed.is_some() { "done" } else { "pending" };
         let place = a.place.as_ref();
         tx.execute(
             "INSERT INTO assets (file_hash, phash, width, height, orientation, taken_at, camera_make, camera_model,
                                  gps_lat, gps_lon, gps_alt, place_city, place_region, place_country, canonical_asset_id,
-                                 visual_status, text_status, pipeline_version, error, indexed_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?16, ?17, ?18, ?19)",
+                                 visual_status, text_status, pipeline_version, error, indexed_at, object_status)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?20, ?17, ?18, ?19, ?21)",
             params![
                 a.file_hash, a.phash.map(|p| p as i64), a.width, a.height, a.orientation, a.taken_at, a.camera_make, a.camera_model,
                 a.gps.map(|g| g.0), a.gps.map(|g| g.1), a.gps.and_then(|g| g.2),
                 place.map(|p| &p.0), place.map(|p| &p.1), place.map(|p| &p.2), a.canonical_asset_id,
-                status, pipeline_version, a.error, crate::now()
+                status, pipeline_version, a.error, crate::now(),
+                if status == "done" { "pending" } else { status },
+                if matches!(status, "error" | "alias") { status } else { "pending" }
             ],
         )?;
         let id = tx.last_insert_rowid();
         let file_name = rel_path.rsplit('/').next().unwrap_or(rel_path);
         tx.execute("INSERT INTO assets_fts (rowid, file_name, place) VALUES (?1, ?2, ?3)", params![id, file_name, a.place_search])?;
         link(&tx, rel_path, size, mtime, id)?;
+        let whole_item = match embed {
+            Some(v) => Some(whole_item(&tx, id, v)?),
+            None => None,
+        };
         tx.commit()?;
-        Ok(id)
+        Ok(Added { asset_id: id, whole_item })
+    }
+
+    /// Record the whole-picture vector of an asset catalogued earlier. Returns the item id.
+    pub fn set_whole_vec(&mut self, asset_id: i64, sem_vec: &[f32]) -> Result<i64> {
+        let tx = self.db.transaction()?;
+        let item = whole_item(&tx, asset_id, sem_vec)?;
+        tx.execute("UPDATE assets SET visual_status = 'done' WHERE id = ?1", [asset_id])?;
+        tx.commit()?;
+        Ok(item)
+    }
+
+    /// The asset could not be given its vectors (the file no longer decodes, for example).
+    pub fn visual_failed(&self, asset_id: i64, objects: bool, message: &str) -> Result<()> {
+        let column = if objects { "object_status" } else { "visual_status" };
+        self.db.execute(&format!("UPDATE assets SET {column} = 'error', error = ?2 WHERE id = ?1"), params![asset_id, message])?;
+        Ok(())
+    }
+
+    /// Record a picture's objects and the DINOv2 vectors, in one transaction. Returns the item
+    /// ids: the whole picture's first, then one per object in the order given.
+    pub fn add_objects(&mut self, asset_id: i64, whole_inst: &[f32], objects: &[NewObject]) -> Result<Vec<i64>> {
+        let tx = self.db.transaction()?;
+        let whole: i64 = tx.query_row("SELECT id FROM items WHERE asset_id = ?1 AND obj_idx = -1", [asset_id], |r| r.get(0))?;
+        tx.execute("UPDATE items SET inst_vec = ?2 WHERE id = ?1", params![whole, f16_bytes(whole_inst)])?;
+        tx.execute("DELETE FROM items WHERE asset_id = ?1 AND obj_idx >= 0", [asset_id])?;
+        let mut ids = vec![whole];
+        for (i, o) in objects.iter().enumerate() {
+            tx.execute(
+                "INSERT INTO items (asset_id, obj_idx, class_name, det_conf, x1, y1, x2, y2, sem_vec, inst_vec) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![asset_id, i as i64, o.class_name, o.score, o.bbox[0], o.bbox[1], o.bbox[2], o.bbox[3], f16_bytes(&o.sem_vec), f16_bytes(&o.inst_vec)],
+            )?;
+            ids.push(tx.last_insert_rowid());
+        }
+        let mut classes: Vec<&str> = objects.iter().map(|o| o.class_name.as_str()).collect();
+        classes.sort();
+        classes.dedup();
+        let classes = classes.join(", ");
+        tx.execute("UPDATE assets SET classes = ?2, object_status = 'done' WHERE id = ?1", params![asset_id, classes])?;
+        tx.execute("UPDATE assets_fts SET classes = ?2 WHERE rowid = ?1", params![asset_id, classes])?;
+        tx.commit()?;
+        Ok(ids)
+    }
+
+    /// Assets that still need their whole-picture vector (`objects` false) or their objects
+    /// (`objects` true), each with a file that is present.
+    pub fn pending(&self, objects: bool) -> Result<Vec<Pending>> {
+        let filter = if objects { "a.visual_status = 'done' AND a.object_status = 'pending'" } else { "a.visual_status = 'pending' AND a.width IS NOT NULL" };
+        let mut q = self.db.prepare(&format!("SELECT a.id, (SELECT MIN(f.rel_path) FROM files f WHERE f.asset_id = a.id AND f.missing = 0) FROM assets a WHERE {filter} ORDER BY a.id"))?;
+        let rows = q.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?.into_iter().filter_map(|(asset_id, path)| path.map(|rel_path| Pending { asset_id, rel_path })).collect())
+    }
+
+    /// The model and vector size a space was written with.
+    pub fn space(&self, name: &str) -> Result<Option<(String, usize)>> {
+        Ok(self.db.query_row("SELECT model, dim FROM spaces WHERE name = ?1", [name], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as usize))).optional()?)
+    }
+
+    pub fn set_space(&self, name: &str, model: &str, dim: usize) -> Result<()> {
+        self.db.execute("INSERT INTO spaces (name, model, dim, preprocessing) VALUES (?1, ?2, ?3, 'f16') ON CONFLICT(name) DO UPDATE SET model = ?2, dim = ?3", params![name, model, dim as i64])?;
+        Ok(())
+    }
+
+    /// Forget every vector and object: the models changed, so the pictures are embedded again.
+    pub fn clear_vectors(&mut self) -> Result<()> {
+        let tx = self.db.transaction()?;
+        tx.execute("DELETE FROM items", [])?;
+        tx.execute("DELETE FROM spaces", [])?;
+        tx.execute("UPDATE assets SET visual_status = 'pending', object_status = 'pending', classes = NULL WHERE visual_status IN ('done', 'pending') AND width IS NOT NULL", [])?;
+        tx.execute("UPDATE assets_fts SET classes = NULL", [])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// How many vectors a space holds ("sem" or "inst").
+    pub fn vector_count(&self, space: &str) -> Result<usize> {
+        let column = vector_column(space)?;
+        Ok(self.db.query_row(&format!("SELECT COUNT(*) FROM items WHERE {column} IS NOT NULL"), [], |r| r.get::<_, i64>(0))? as usize)
+    }
+
+    /// Every vector of a space in item order: item id, asset id, object number (-1 for the
+    /// whole picture), the 16-bit floats as bytes.
+    pub fn each_vector(&self, space: &str, f: &mut VectorVisitor) -> Result<()> {
+        let column = vector_column(space)?;
+        let mut q = self.db.prepare(&format!("SELECT id, asset_id, obj_idx, {column} FROM items WHERE {column} IS NOT NULL ORDER BY id"))?;
+        let mut rows = q.query([])?;
+        while let Some(r) = rows.next()? {
+            f(r.get(0)?, r.get(1)?, r.get(2)?, r.get_ref(3)?.as_blob()?)?;
+        }
+        Ok(())
+    }
+
+    /// One stored vector, as 32-bit floats.
+    pub fn vector(&self, space: &str, item_id: i64) -> Result<Option<Vec<f32>>> {
+        let column = vector_column(space)?;
+        let bytes: Option<Vec<u8>> = self.db.query_row(&format!("SELECT {column} FROM items WHERE id = ?1"), [item_id], |r| r.get(0)).optional()?.flatten();
+        Ok(bytes.map(|b| b.as_chunks::<2>().0.iter().map(|c| half::f16::from_le_bytes(*c).to_f32()).collect()))
+    }
+
+    /// The whole-picture item of an asset.
+    pub fn whole_item_id(&self, asset_id: i64) -> Result<Option<i64>> {
+        Ok(self.db.query_row("SELECT id FROM items WHERE asset_id = ?1 AND obj_idx = -1", [asset_id], |r| r.get(0)).optional()?)
+    }
+
+    pub fn item(&self, item_id: i64) -> Result<Option<ItemInfo>> {
+        Ok(self
+            .db
+            .query_row("SELECT asset_id, obj_idx, class_name, x1, y1, x2, y2 FROM items WHERE id = ?1", [item_id], |r| {
+                let corners: [Option<f32>; 4] = [r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?];
+                Ok(ItemInfo { asset_id: r.get(0)?, obj_idx: r.get(1)?, class_name: r.get(2)?, bbox: match corners { [Some(a), Some(b), Some(c), Some(d)] => Some([a, b, c, d]), _ => None } })
+            })
+            .optional()?)
+    }
+
+    /// The objects recorded for an asset, in detection order.
+    pub fn objects(&self, asset_id: i64) -> Result<Vec<(i64, ItemInfo)>> {
+        let mut q = self.db.prepare("SELECT id FROM items WHERE asset_id = ?1 AND obj_idx >= 0 ORDER BY obj_idx")?;
+        let ids: Vec<i64> = q.query_map([asset_id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        Ok(ids.into_iter().filter_map(|id| self.item(id).ok().flatten().map(|i| (id, i))).collect())
+    }
+
+    /// Assets with at least one file present: what a search may return.
+    /// What search covers: pictures with a vector, pictures with their objects too, and
+    /// pictures that will have a vector once indexing is done.
+    pub fn coverage(&self) -> Result<(u32, u32, u32)> {
+        Ok(self.db.query_row(
+            "SELECT COALESCE(SUM(visual_status = 'done'), 0), COALESCE(SUM(visual_status = 'done' AND object_status = 'done'), 0), COUNT(*)
+             FROM assets WHERE visual_status IN ('done', 'pending') AND width IS NOT NULL",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?)
+    }
+
+    pub fn present_assets(&self) -> Result<Vec<u32>> {
+        let mut q = self.db.prepare("SELECT DISTINCT asset_id FROM files WHERE missing = 0 AND asset_id IS NOT NULL")?;
+        let rows = q.query_map([], |r| r.get::<_, i64>(0))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?.into_iter().map(|id| id as u32).collect())
+    }
+
+    pub fn asset_info(&self, asset_id: i64) -> Result<Option<AssetInfo>> {
+        let row = self
+            .db
+            .query_row(
+                "SELECT a.file_hash, a.width, a.height, a.taken_at, a.place_city, a.place_country FROM assets a WHERE a.id = ?1 AND a.width IS NOT NULL",
+                [asset_id],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?, r.get::<_, u32>(2)?, r.get::<_, Option<i64>>(3)?, r.get::<_, Option<String>>(4)?, r.get::<_, Option<String>>(5)?)),
+            )
+            .optional()?;
+        let Some((hash, width, height, taken_at, city, country)) = row else { return Ok(None) };
+        let mut q = self.db.prepare(
+            "SELECT rel_path FROM (
+               SELECT f.rel_path, 0 AS other FROM files f WHERE f.missing = 0 AND f.asset_id = ?1
+               UNION ALL
+               SELECT f.rel_path, 1 FROM assets a JOIN files f ON f.asset_id = a.id WHERE a.canonical_asset_id = ?1 AND f.missing = 0
+             ) ORDER BY other, rel_path LIMIT 21",
+        )?;
+        let mut paths: Vec<String> = q.query_map([asset_id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        if paths.is_empty() {
+            return Ok(None);
+        }
+        let rel_path = paths.remove(0);
+        Ok(Some(AssetInfo {
+            rel_path,
+            thumb: crate::thumb_path(&self.dir, &hash).to_string_lossy().into_owned(),
+            width,
+            height,
+            taken_at,
+            place: match (city, country) {
+                (Some(c), Some(k)) => Some(format!("{c}, {k}")),
+                (c, k) => c.or(k),
+            },
+            also: paths,
+        }))
     }
 
     /// Assets that have coordinates and no place yet: catalogued before the place table existed.
@@ -250,6 +487,9 @@ impl IndexDb {
             assets: count("SELECT COUNT(*) FROM assets WHERE width IS NOT NULL")?,
             aliases: count("SELECT COUNT(*) FROM assets WHERE canonical_asset_id IS NOT NULL")?,
             errors: count("SELECT COUNT(*) FROM assets WHERE error IS NOT NULL")?,
+            embedded: count("SELECT COUNT(*) FROM assets WHERE visual_status = 'done'")?,
+            with_objects: count("SELECT COUNT(*) FROM assets WHERE visual_status = 'done' AND object_status = 'done'")?,
+            to_embed: count("SELECT COUNT(*) FROM assets WHERE visual_status IN ('done', 'pending') AND width IS NOT NULL")?,
             skipped,
             index_bytes: (self.thumb_bytes()? + ["index.db", "index.db-wal"].iter().filter_map(|f| std::fs::metadata(self.dir.join(f)).ok()).map(|m| m.len()).sum::<u64>()) as f64,
         })
@@ -301,6 +541,29 @@ impl IndexDb {
     }
 }
 
+fn vector_column(space: &str) -> Result<&'static str> {
+    match space {
+        "sem" => Ok("sem_vec"),
+        "inst" => Ok("inst_vec"),
+        other => anyhow::bail!("no vector space named {other}"),
+    }
+}
+
+fn whole_item(db: &Connection, asset_id: i64, sem_vec: &[f32]) -> Result<i64> {
+    db.execute(
+        "INSERT INTO items (asset_id, obj_idx, class_name, sem_vec) VALUES (?1, -1, 'whole_image', ?2) ON CONFLICT(asset_id, obj_idx) DO UPDATE SET sem_vec = ?2",
+        params![asset_id, f16_bytes(sem_vec)],
+    )?;
+    Ok(db.query_row("SELECT id FROM items WHERE asset_id = ?1 AND obj_idx = -1", [asset_id], |r| r.get(0))?)
+}
+
+/// What `add_asset` recorded.
+pub struct Added {
+    pub asset_id: i64,
+    /// The whole-picture item, when the asset came with its vector.
+    pub whole_item: Option<i64>,
+}
+
 fn link(db: &Connection, rel_path: &str, size: i64, mtime: i64, asset_id: i64) -> Result<()> {
     db.execute(
         "INSERT INTO files (rel_path, size, mtime, asset_id, missing) VALUES (?1, ?2, ?3, ?4, 0)
@@ -323,8 +586,8 @@ mod tests {
     fn assets_files_and_gallery() {
         let tmp = tempfile::tempdir().unwrap();
         let mut ix = IndexDb::open(tmp.path()).unwrap();
-        let a = ix.add_asset(&asset("aa11", Some(100)), "1", "x/one.jpg", 10, 1).unwrap();
-        let b = ix.add_asset(&asset("bb22", Some(200)), "1", "ছবি/দুই.jpg", 11, 2).unwrap();
+        let a = ix.add_asset(&asset("aa11", Some(100)), "1", "x/one.jpg", 10, 1).unwrap().asset_id;
+        let b = ix.add_asset(&asset("bb22", Some(200)), "1", "ছবি/দুই.jpg", 11, 2).unwrap().asset_id;
         ix.add_asset(&asset("cc33", None), "1", "three.jpg", 12, 3).unwrap();
         ix.add_asset(&NewAsset { file_hash: "dd44".into(), error: Some("bad file".into()), ..Default::default() }, "1", "bad.jpg", 1, 1).unwrap();
         ix.link_file("x/copy of one.jpg", 10, 5, a).unwrap();

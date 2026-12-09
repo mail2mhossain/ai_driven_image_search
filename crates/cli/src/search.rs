@@ -1,0 +1,219 @@
+//! Commands that search: one query, the gold set, and timings.
+use crate::models;
+use anyhow::{Context, Result};
+use smriti_core::{FileKind, Profile, SearchResponse};
+use smriti_inference::Engine;
+use smriti_search::{Scope, Searcher};
+use smriti_store::AppStore;
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::time::Instant;
+
+fn scopes(store: &AppStore, ids: &str) -> Result<Vec<Scope>> {
+    ids.split(',').map(|id| Ok(Scope { folder_id: store.folder(id)?.id, index_dir: store.index_dir(id) })).collect()
+}
+
+fn picture(path: &Path) -> Result<image::RgbImage> {
+    let kind = FileKind::of(path.extension().and_then(|e| e.to_str()).unwrap_or(""));
+    let bytes = std::fs::read(path).with_context(|| format!("read {}", path.display()))?;
+    smriti_pipeline::decode::upright(&bytes, path, kind).map_err(|e| match e {
+        smriti_pipeline::decode::DecodeError::CodecMissing => anyhow::anyhow!("this PC lacks the codec for {}", path.display()),
+        smriti_pipeline::decode::DecodeError::Failed(m) => anyhow::anyhow!("{}: {m}", path.display()),
+    })
+}
+
+fn show(r: &SearchResponse) {
+    for c in &r.coverage {
+        match &c.excluded {
+            Some(why) => println!("folder {} left out: {why}", c.folder_id),
+            None => println!("folder {}: {} of {} pictures searchable, {} with objects", c.folder_id, c.embedded, c.total, c.with_objects),
+        }
+    }
+    println!("{:.0} ms", r.took_ms);
+    for (i, h) in r.hits.iter().enumerate() {
+        let why: Vec<String> = h.why.iter().map(|w| format!("{} #{} {:.3}{}", w.list, w.rank, w.score, w.object.as_ref().map(|o| format!(" ({o})")).unwrap_or_default())).collect();
+        println!("{:>3}  {:.4}  {}  [{}]{}", i + 1, h.score, h.rel_path, why.join("; "), h.bbox.as_ref().map(|b| format!("  box {:.2},{:.2},{:.2},{:.2}", b[0], b[1], b[2], b[3])).unwrap_or_default());
+    }
+}
+
+pub fn text(profile: Profile, use_gpu: bool, ids: &str, query: &str, limit: usize) -> Result<()> {
+    let engine = models::engine(profile, use_gpu)?;
+    let store = AppStore::open(&smriti_platform::data_dir()?)?;
+    show(&Searcher::default().text(&engine, &scopes(&store, ids)?, query, limit)?);
+    Ok(())
+}
+
+pub fn similar(profile: Profile, use_gpu: bool, ids: &str, path: &Path, scene_weight: f32, region: Option<[f32; 4]>, limit: usize) -> Result<()> {
+    let engine = models::engine(profile, use_gpu)?;
+    let store = AppStore::open(&smriti_platform::data_dir()?)?;
+    let img = picture(path)?;
+    for d in smriti_search::objects_in(&engine, &img)? {
+        println!("object in the query: {} {:.2} at {:.2},{:.2},{:.2},{:.2}", d.class_name, d.score, d.bbox[0], d.bbox[1], d.bbox[2], d.bbox[3]);
+    }
+    show(&Searcher::default().image(&engine, &scopes(&store, ids)?, &img, region, scene_weight, limit)?);
+    Ok(())
+}
+
+fn stem(rel_path: &str) -> &str {
+    let name = rel_path.rsplit('/').next().unwrap_or(rel_path);
+    name.rsplit_once('.').map_or(name, |(s, _)| s)
+}
+
+#[derive(Default)]
+struct Score {
+    queries: u32,
+    top1: u32,
+    top10: u32,
+    reciprocal: f64,
+}
+
+impl Score {
+    fn add(&mut self, rank: Option<usize>) {
+        self.queries += 1;
+        if let Some(r) = rank {
+            self.top1 += (r == 1) as u32;
+            self.top10 += (r <= 10) as u32;
+            self.reciprocal += 1.0 / r as f64;
+        }
+    }
+
+    fn line(&self) -> String {
+        let n = self.queries.max(1) as f64;
+        format!("{:>3} queries   top result right {:>3}   recall@10 {:.2}   MRR {:.2}", self.queries, self.top1, self.top10 as f64 / n, self.reciprocal / n)
+    }
+}
+
+/// Run the gold set: for each query, the place of the first right picture. Then search by
+/// image: every picture as the query must find itself first, and so must a smaller,
+/// recompressed copy of it.
+pub fn eval(profile: Profile, use_gpu: bool, id: &str, gold: &Path) -> Result<()> {
+    let engine = models::engine(profile, use_gpu)?;
+    let store = AppStore::open(&smriti_platform::data_dir()?)?;
+    let folder = store.folder(id)?;
+    let scope = scopes(&store, id)?;
+    let searcher = Searcher::default();
+    let mut scores: BTreeMap<(String, &str), Score> = BTreeMap::new();
+    let mut misses = Vec::new();
+    let mut times = Vec::new();
+    for line in std::fs::read_to_string(gold)?.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()) {
+        let cols: Vec<&str> = line.split('\t').collect();
+        anyhow::ensure!(cols.len() == 4, "a gold line needs four columns: {line}");
+        let targets: Vec<&str> = cols[1].split(',').collect();
+        for (language, query) in [("English", cols[2]), ("Bengali", cols[3])] {
+            let r = searcher.text(&engine, &scope, query, 100)?;
+            times.push(r.took_ms);
+            let rank = r.hits.iter().position(|h| targets.contains(&stem(&h.rel_path))).map(|p| p + 1);
+            scores.entry((cols[0].to_owned(), language)).or_default().add(rank);
+            scores.entry(("all".to_owned(), language)).or_default().add(rank);
+            if rank != Some(1) {
+                misses.push(format!("  {language}: {query} -> {}", rank.map_or("not found".to_owned(), |r| format!("place {r}"))));
+            }
+        }
+    }
+    println!("Search by text ({} profile)", profile.name());
+    for ((kind, language), s) in &scores {
+        println!("  {kind:<7} {language:<8} {}", s.line());
+    }
+    times.sort_by(|a, b| a.total_cmp(b));
+    println!("  median query time {:.0} ms (the first includes loading the model)", times[times.len() / 2]);
+    println!("Queries whose right picture was not first:\n{}", misses.join("\n"));
+
+    let ix = smriti_store::IndexDb::open(&store.index_dir(id))?;
+    let (mut own, mut copy) = (Score::default(), Score::default());
+    for item in ix.gallery(0, 1000)?.items {
+        let img = picture(&Path::new(&folder.path).join(&item.rel_path))?;
+        let place = |r: SearchResponse| r.hits.iter().position(|h| h.asset_id == item.asset_id).map(|p| p + 1);
+        own.add(place(searcher.image(&engine, &scope, &img, None, 0.5, 20)?));
+        // A copy at 60 % of the size, saved as a JPEG of middling quality.
+        let small = image::imageops::resize(&img, (img.width() * 3 / 5).max(1), (img.height() * 3 / 5).max(1), image::imageops::FilterType::Triangle);
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 70).encode_image(&small)?;
+        let again = image::load_from_memory(&jpeg)?.to_rgb8();
+        copy.add(place(searcher.image(&engine, &scope, &again, None, 0.5, 20)?));
+    }
+    println!("Search by image\n  the picture itself        {}\n  a smaller, recompressed copy {}", own.line(), copy.line());
+    Ok(())
+}
+
+/// Time a text query and an image query over a folder, model time apart from search time.
+pub fn bench(profile: Profile, use_gpu: bool, ids: &str) -> Result<()> {
+    let engine: Engine = models::engine(profile, use_gpu)?;
+    let store = AppStore::open(&smriti_platform::data_dir()?)?;
+    let scope = scopes(&store, ids)?;
+    let searcher = Searcher::default();
+    let t = Instant::now();
+    let first = searcher.text(&engine, &scope, "a red car on a street", 20)?;
+    println!("first text query, with model load and file mapping: {:.1} s", t.elapsed().as_secs_f64());
+    for c in &first.coverage {
+        println!("folder {}: {} of {} pictures searchable, {} with objects{}", c.folder_id, c.embedded, c.total, c.with_objects, c.excluded.as_ref().map(|e| format!(" (left out: {e})")).unwrap_or_default());
+    }
+    let mut times: Vec<f64> = ["a dog on a beach", "সৈকতে একটি কুকুর", "people at a wedding", "a mountain at sunrise", "a plate of food", "a child with a bicycle", "নদীর ধারে নৌকা", "a street at night"].iter().map(|q| searcher.text(&engine, &scope, q, 20).map(|r| r.took_ms)).collect::<Result<_>>()?;
+    times.sort_by(|a, b| a.total_cmp(b));
+    println!("text query: median {:.0} ms, slowest {:.0} ms (query encoder included)", times[times.len() / 2], times[times.len() - 1]);
+    let t = Instant::now();
+    let vector = engine.embed_text("a dog on a beach")?;
+    println!("  of which the query encoder: {:.0} ms ({} numbers)", t.elapsed().as_secs_f64() * 1e3, vector.len());
+    let img = image::RgbImage::from_raw(512, 512, smriti_inference::prep::test_picture(512)).context("test picture")?;
+    searcher.image(&engine, &scope, &img, None, 0.5, 20)?;
+    let mut times: Vec<f64> = (0..5).map(|_| searcher.image(&engine, &scope, &img, None, 0.5, 20).map(|r| r.took_ms)).collect::<Result<_>>()?;
+    times.sort_by(|a, b| a.total_cmp(b));
+    println!("image query: median {:.0} ms (models included)", times[times.len() / 2]);
+    Ok(())
+}
+
+/// Time the exact search alone on made-up vectors: `pictures` pictures with `per_picture`
+/// vectors each, as a real folder of that size would have. Nothing is read from an index.
+pub fn bench_vectors(pictures: usize, per_picture: usize, dim: usize) -> Result<()> {
+    use smriti_store::{VecReader, VecWriter, VectorIndex};
+    let dir = std::env::temp_dir().join(format!("smriti-bench-{}", std::process::id()));
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join("bench.vec");
+    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+    let mut unit = |dim: usize| {
+        let mut v: Vec<f32> = (0..dim)
+            .map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                (seed >> 40) as f32 / (1u64 << 23) as f32 - 1.0
+            })
+            .collect();
+        smriti_inference::normalise(&mut v);
+        v
+    };
+    let t = Instant::now();
+    {
+        smriti_store::create_empty(&path, dim)?;
+        let mut writer = VecWriter::open(&path, dim)?;
+        let mut id = 0i64;
+        for asset in 0..pictures as i64 {
+            for n in 0..per_picture as i32 {
+                id += 1;
+                writer.append(id, asset + 1, n - 1, &unit(dim))?;
+            }
+        }
+    }
+    let size = std::fs::metadata(&path)?.len();
+    println!("{} vectors of {dim} numbers: file {:.0} MB, written in {:.1} s", pictures * per_picture, size as f64 / 1e6, t.elapsed().as_secs_f64());
+    let t = Instant::now();
+    let reader = VecReader::open(&path)?;
+    println!("opened and mapped in {:.1} ms", t.elapsed().as_secs_f64() * 1e3);
+    let allowed: roaring::RoaringBitmap = (1..=pictures as u32).collect();
+    let mut times = Vec::new();
+    for i in 0..12 {
+        let q = unit(dim);
+        let t = Instant::now();
+        let hits = reader.search(&q, 400, Some(&allowed));
+        times.push(t.elapsed().as_secs_f64() * 1e3);
+        anyhow::ensure!(hits.len() == 400, "search returned {} hits", hits.len());
+        if i == 0 {
+            println!("first search (pages read from disk): {:.0} ms", times[0]);
+        }
+    }
+    let mut warm = times[1..].to_vec();
+    warm.sort_by(|a, b| a.total_cmp(b));
+    println!("later searches: median {:.0} ms, slowest {:.0} ms", warm[warm.len() / 2], warm[warm.len() - 1]);
+    drop(reader);
+    std::fs::remove_dir_all(&dir).ok();
+    Ok(())
+}

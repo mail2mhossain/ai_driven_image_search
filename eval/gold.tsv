@@ -1,0 +1,37 @@
+# The gold set: one query per line, in English and in Bengali, with the pictures that answer it.
+# type <tab> targets (file names without extension, comma-separated) <tab> English <tab> Bengali
+# Types: scene (what the picture shows), object (one thing in it), text (words or symbols in
+# the picture), kind (the sort of image: screenshot, poster). The pictures are the 38 of
+# spikes/data/photos, which are not in the repository. `smriti-cli eval` reads this file.
+scene	img007_41	a woman sitting on a rooftop	ছাদে বসে থাকা একজন নারী
+scene	img014_70	a person running in a dark alley at night	রাতে অন্ধকার গলিতে দৌড়াচ্ছে একজন মানুষ
+kind	img026_133	a science fiction movie poster with a planet	একটি গ্রহের ছবিসহ বিজ্ঞান কল্পকাহিনির পোস্টার
+scene	img033_160	a woman lying in a bathtub of milk	দুধ ভর্তি বাথটাবে শুয়ে থাকা নারী
+kind	img003_10,img028_151,img029_152,img030_153,img017_90	a screenshot of a web page	ওয়েবসাইটের স্ক্রিনশট
+scene	img036_168	a group of people in black dresses dancing	কালো পোশাক পরা একদল মানুষ নাচছে
+object	img007_41,img018_102	gold earring	সোনার কানের দুল
+object	img004_20	a hand writing with a pen	কলম দিয়ে লিখছে একটি হাত
+scene	img008_49	a man sitting on a pile of books in a library	লাইব্রেরিতে বইয়ের স্তূপের উপর বসে থাকা একজন মানুষ
+scene	img009_50	a man in a green floral shirt	সবুজ ফুলের নকশার শার্ট পরা একজন পুরুষ
+scene	img010_51	a woman in a blue suit standing on a desert road	মরুভূমির রাস্তায় নীল স্যুট পরা নারী
+scene	img011_52	a woman in a white robe standing by a window	জানালার পাশে সাদা পোশাকে দাঁড়িয়ে থাকা নারী
+scene	img013_68	a factory worker	কারখানার শ্রমিক
+scene	img015_73	a spaceship over a city	শহরের উপরে মহাকাশযান
+scene	img016_74	a person cooking in a kitchen	রান্নাঘরে রান্না করছে একজন
+scene	img018_102	a close-up of a woman's face holding a cosmetic bottle	প্রসাধনীর বোতল হাতে নারীর মুখের ক্লোজ-আপ
+text	img019_103	a 50% off sale advertisement	৫০% ছাড়ের বিজ্ঞাপন
+scene	img020_104	a woman taking a mirror selfie	আয়নার সামনে সেলফি তুলছে একজন নারী
+scene	img022_106	a young man laughing on a bed in a messy room	অগোছালো ঘরে বিছানায় বসে হাসছে একটি ছেলে
+object	img023_107	a cat on a bed	বিছানায় বিড়াল
+text	img001_5	a five star rating	পাঁচ তারকা রেটিং
+scene	img032_158	a smiling woman crouching	উবু হয়ে বসে হাসছে একজন নারী
+scene	img034_166	a woman in a shiny blue dress	চকচকে নীল পোশাক পরা নারী
+scene	img035_167	a woman wrapped in green fabric	সবুজ কাপড়ে মোড়ানো নারী
+scene	img031_155	a woman with short black hair in a black jacket in front of a concrete building	কংক্রিটের ভবনের সামনে কালো জ্যাকেট পরা ছোট চুলের নারী
+scene	img006_40	a woman reading a newspaper on a bed	বিছানায় শুয়ে খবরের কাগজ পড়ছে একজন নারী
+kind	img027_135	posters with geometric designs	জ্যামিতিক নকশার পোস্টার
+text	img037_184	a logo with a letter inside a circle	বৃত্তের ভেতরে অক্ষরের লোগো
+text	img021_105	a motivational quote	অনুপ্রেরণামূলক উক্তি
+object	img002_9	a man wearing glasses	চশমা পরা একজন মানুষ
+object	img016_74	an orange on a kitchen table	রান্নাঘরের টেবিলে কমলা
+scene	img023_107	a woman lying in bed looking at her phone	বিছানায় শুয়ে ফোন দেখছে একজন নারী

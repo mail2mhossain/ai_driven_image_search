@@ -4,23 +4,45 @@
 //!   smriti-cli add <path>                   add a folder
 //!   smriti-cli remove <id>                  forget a folder and delete its index
 //!   smriti-cli relocate <id> <new path>     the folder moved; keep its index
-//!   smriti-cli index <id>                   catalogue a folder
+//!   smriti-cli index <id> [--no-models]     catalogue a folder and, with the models installed, embed it
 //!   smriti-cli stats <id>                   counts, skipped files and the first errors
 //!   smriti-cli gallery <id> [offset limit]  a page of the gallery
 //!   smriti-cli hardware [runtime library]   graphics cards and the GPU provider check
 //!   smriti-cli generate <dir> <count>       write <count> small distinct JPEGs (for scale tests)
 //!   smriti-cli places <geonames dir> <out>  cut the GeoNames files down to the place table
 //!   smriti-cli where <lat> <lon>            look a coordinate up in the place table
+//!   smriti-cli models                       which model files are installed
+//!   smriti-cli download                     fetch the missing model files
+//!   smriti-cli selftest [--write <file>]    load and time every model; --write stores references
+//!   smriti-cli search <id[,id]> <text>      search by text
+//!   smriti-cli similar <id[,id]> <image> [scene weight 0..1] [x1,y1,x2,y2]   search by image
+//!   smriti-cli eval <id> [gold file]        the gold set: recall@10 and MRR per type
+//!   smriti-cli bench <id[,id]>              query timings
+//!   smriti-cli bench-vectors <pictures> <vectors per picture> <size>   the exact search alone, on made-up vectors
+//!
+//! Options, anywhere on the line: --light (the light model profile), --cpu (no graphics card).
 //!
 //! Data lives where the app keeps it; set SMRITI_DATA_DIR to use another place.
+mod models;
+mod search;
+
 use anyhow::{Context, Result, bail};
+use smriti_core::Profile;
 use smriti_pipeline::Control;
 use smriti_store::{AppStore, IndexDb};
 use std::path::Path;
 use std::time::Instant;
 
 fn main() -> Result<()> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let mut flag = |name: &str| {
+        let found = args.iter().any(|a| a == name);
+        args.retain(|a| a != name);
+        found
+    };
+    let profile = if flag("--light") { Profile::Light } else { Profile::Standard };
+    let use_gpu = !flag("--cpu");
+    let no_models = flag("--no-models");
     let arg = |i: usize| args.get(i).map(String::as_str).with_context(|| format!("missing argument {i}; run without arguments for help"));
     let store = || AppStore::open(&smriti_platform::data_dir()?);
     match args.first().map(String::as_str) {
@@ -47,15 +69,26 @@ fn main() -> Result<()> {
             if places.is_none() {
                 eprintln!("no place table found: pictures get no place names");
             }
-            let p = smriti_pipeline::index_folder(&folder.id, Path::new(&folder.path), &store.index_dir(&folder.id), places.as_ref(), &Control::default(), &mut |p| {
+            let engine = if no_models { None } else { Some(models::engine(profile, use_gpu)?) };
+            let options = smriti_pipeline::Options { geocoder: places.as_ref(), engine: engine.as_ref(), max_objects: 0 };
+            let mut stage = (smriti_core::Stage::Catalogue, Instant::now());
+            let p = smriti_pipeline::index_folder(&folder.id, Path::new(&folder.path), &store.index_dir(&folder.id), &options, &Control::default(), &mut |p| {
+                if p.stage != stage.0 {
+                    eprintln!("  {:?} took {:.1} s; now {:?}", stage.0, stage.1.elapsed().as_secs_f64(), p.stage);
+                    stage = (p.stage, Instant::now());
+                }
                 if last.elapsed().as_secs() >= 2 {
-                    eprintln!("  {} of {}{}", p.done, p.found, if p.scanning { "+" } else { "" });
+                    eprintln!("  files {} of {}{}  vectors {} of {}  objects {} of {}", p.done, p.found, if p.scanning { "+" } else { "" }, p.vectors_done, p.vectors_total, p.objects_done, p.objects_total);
                     last = Instant::now();
                 }
             })?;
+            eprintln!("  {:?} took {:.1} s", stage.0, stage.1.elapsed().as_secs_f64());
+            if let Some(m) = &p.message {
+                eprintln!("  note: {m}");
+            }
             store.mark_indexed(&folder.id)?;
             let secs = t.elapsed().as_secs_f64();
-            println!("{:?} in {secs:.1} s: found {}, unchanged {}, linked {}, added {}, errors {}", p.state, p.found, p.unchanged, p.linked, p.added, p.errors);
+            println!("{:?} in {secs:.1} s: found {}, unchanged {}, linked {}, added {}, errors {}, vectors {} of {}, objects {} of {}", p.state, p.found, p.unchanged, p.linked, p.added, p.errors, p.vectors_done, p.vectors_total, p.objects_done, p.objects_total);
             if p.added > 0 {
                 println!("{:.1} new images a second", p.added as f64 / secs);
             }
@@ -64,7 +97,7 @@ fn main() -> Result<()> {
             let store = store()?;
             let ix = IndexDb::open(&store.index_dir(&store.folder(arg(1)?)?.id))?;
             let s = ix.stats()?;
-            println!("files {}  assets {}  aliases {}  errors {}  index {:.1} MB", s.files, s.assets, s.aliases, s.errors, s.index_bytes / 1e6);
+            println!("files {}  assets {}  aliases {}  errors {}  with vector {}  with objects {}  of {}  index {:.1} MB", s.files, s.assets, s.aliases, s.errors, s.embedded, s.with_objects, s.to_embed, s.index_bytes / 1e6);
             for c in &s.skipped {
                 println!("not decoded: {} {}", c.count, c.kind);
             }
@@ -91,6 +124,23 @@ fn main() -> Result<()> {
                 println!("{} present: {:?}", smriti_platform::GPU_PROVIDER_NAME, smriti_inference::gpu_provider_present(Path::new(lib)));
             }
         }
+        Some("models") => models::list(profile)?,
+        Some("download") => models::download(profile)?,
+        Some("selftest") => models::self_test(profile, use_gpu, args.iter().position(|a| a == "--write").and_then(|i| args.get(i + 1)).map(Path::new))?,
+        Some("search") => search::text(profile, use_gpu, arg(1)?, arg(2)?, 20)?,
+        Some("similar") => {
+            let region = match args.get(4) {
+                Some(text) => {
+                    let n: Vec<f32> = text.split(',').map(|x| x.trim().parse()).collect::<std::result::Result<_, _>>()?;
+                    Some(<[f32; 4]>::try_from(n).ok().context("a region is x1,y1,x2,y2")?)
+                }
+                None => None,
+            };
+            search::similar(profile, use_gpu, arg(1)?, Path::new(arg(2)?), args.get(3).map_or(Ok(0.5), |s| s.parse())?, region, 20)?
+        }
+        Some("eval") => search::eval(profile, use_gpu, arg(1)?, Path::new(args.get(2).map_or("eval/gold.tsv", String::as_str)))?,
+        Some("bench") => search::bench(profile, use_gpu, arg(1)?)?,
+        Some("bench-vectors") => search::bench_vectors(arg(1)?.parse()?, arg(2)?.parse()?, arg(3)?.parse()?)?,
         Some("generate") => generate(Path::new(arg(1)?), arg(2)?.parse()?)?,
         Some("places") => {
             let (count, bengali) = smriti_pipeline::geocode::build(Path::new(arg(1)?), Path::new(arg(2)?))?;
