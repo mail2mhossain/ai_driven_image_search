@@ -21,6 +21,9 @@ pub struct Run {
     pub progress: Arc<Mutex<Progress>>,
 }
 
+/// Boxes by folder, picture and phrase.
+pub type Pointed = HashMap<(String, u32, String), Vec<Vec<f32>>>;
+
 pub struct AppState {
     pub store: Mutex<AppStore>,
     /// One read connection per folder, opened on first use and closed before its index is deleted.
@@ -41,6 +44,8 @@ pub struct AppState {
     pub download: Mutex<Option<Arc<Download>>>,
     /// The last query picture, decoded: moving the slider searches again without reading it again.
     pub query_picture: Mutex<Option<(String, Arc<image::RgbImage>)>>,
+    /// Boxes already pointed out, by folder, picture and phrase.
+    pub pointed: Mutex<Pointed>,
     /// API keys, in the operating system's credential store.
     pub keys: Arc<dyn smriti_providers::KeyStore>,
     pub http: Arc<smriti_providers::Http>,
@@ -209,6 +214,8 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         search_commands::download_models,
         search_commands::cancel_download,
         search_commands::search_text,
+        search_commands::facets,
+        search_commands::point_at,
         search_commands::open_query_picture,
         search_commands::search_image,
         engine_commands::engine_options,
@@ -258,6 +265,7 @@ fn main() {
                 searcher: smriti_search::Searcher::default(),
                 download: Mutex::new(None),
                 query_picture: Mutex::new(None),
+                pointed: Mutex::new(HashMap::new()),
                 keys: Arc::new(smriti_providers::CredentialStore::new()),
                 http: Arc::new(smriti_providers::Http::default()),
             });

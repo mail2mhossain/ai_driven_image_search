@@ -1,7 +1,7 @@
 //! `index.db`: everything known about one folder's images.
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, params};
-use smriti_core::{FileError, FolderStats, GalleryItem, GalleryPage, SkippedCount};
+use smriti_core::{FileError, Filters, FolderStats, GalleryItem, GalleryPage, SkippedCount};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -181,6 +181,29 @@ pub struct AssetInfo {
     /// Other files with the same or nearly the same picture.
     pub also: Vec<String>,
 }
+
+/// One place of a folder: its three names, the line of names the keyword index holds for
+/// it (the Bengali names are in there), and how many pictures were taken there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlaceRow {
+    pub city: String,
+    pub region: String,
+    pub country: String,
+    pub names: String,
+    pub count: u32,
+}
+
+/// What a folder's pictures can be filtered by, each value with its number of pictures.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FolderFacets {
+    pub years: Vec<(i32, u32)>,
+    pub places: Vec<PlaceRow>,
+    pub cameras: Vec<(String, u32)>,
+    pub kinds: Vec<(String, u32)>,
+}
+
+/// Pictures a search may return: their file is still there.
+const PRESENT: &str = "a.id IN (SELECT asset_id FROM files WHERE missing = 0)";
 
 pub fn f16_bytes(v: &[f32]) -> Vec<u8> {
     v.iter().flat_map(|&x| half::f16::from_f32(x).to_le_bytes()).collect()
@@ -479,6 +502,108 @@ impl IndexDb {
             [],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )?)
+    }
+
+    /// The pictures that pass the filters, or None when there is no filter. A picture
+    /// without a date passes no date filter, one without a place no place filter.
+    pub fn allowed(&self, f: &Filters) -> Result<Option<Vec<u32>>> {
+        if f.is_empty() {
+            return Ok(None);
+        }
+        let mut wheres: Vec<String> = Vec::new();
+        let mut values: Vec<rusqlite::types::Value> = Vec::new();
+        let mut bind = |sql: &str, v: rusqlite::types::Value| {
+            values.push(v);
+            wheres.push(sql.replace('?', &format!("?{}", values.len())));
+        };
+        if let Some(t) = f.after.as_deref().and_then(smriti_core::query::date_to_unix) {
+            bind("a.taken_at >= ?", t.into());
+        }
+        if let Some(t) = f.before.as_deref().and_then(smriti_core::query::date_to_unix) {
+            bind("a.taken_at < ?", (t + 86_400).into());
+        }
+        if let Some(p) = &f.place {
+            bind("(a.place_city = ? COLLATE NOCASE OR a.place_region = ? COLLATE NOCASE OR a.place_country = ? COLLATE NOCASE)", p.clone().into());
+        }
+        if let Some(c) = &f.camera {
+            bind("a.camera_model = ? COLLATE NOCASE", c.clone().into());
+        }
+        if let Some(k) = &f.kind {
+            bind("a.kind = ?", k.clone().into());
+        }
+        if let Some(k) = &f.not_kind {
+            bind("(a.kind IS NULL OR a.kind <> ?)", k.clone().into());
+        }
+        if wheres.is_empty() {
+            // Dates that could not be read limit nothing.
+            return Ok(None);
+        }
+        let mut q = self.db.prepare(&format!("SELECT a.id FROM assets a WHERE {}", wheres.join(" AND ")))?;
+        let rows = q.query_map(rusqlite::params_from_iter(values), |r| r.get::<_, i64>(0))?;
+        Ok(Some(rows.collect::<rusqlite::Result<Vec<_>>>()?.into_iter().map(|id| id as u32).collect()))
+    }
+
+    /// The years, places, cameras and kinds of the folder's pictures.
+    pub fn facets(&self) -> Result<FolderFacets> {
+        let counted = |sql: &str| -> Result<Vec<(String, u32)>> {
+            let mut q = self.db.prepare(sql)?;
+            let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?)))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        };
+        let years = counted(&format!("SELECT strftime('%Y', a.taken_at, 'unixepoch') y, COUNT(*) FROM assets a WHERE a.taken_at IS NOT NULL AND {PRESENT} GROUP BY y ORDER BY y DESC"))?;
+        let mut q = self.db.prepare(&format!(
+            "SELECT COALESCE(a.place_city, ''), COALESCE(a.place_region, ''), a.place_country, COUNT(*), MIN(a.id) FROM assets a WHERE a.place_country IS NOT NULL AND {PRESENT} GROUP BY 1, 2, 3 ORDER BY 4 DESC"
+        ))?;
+        let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, u32>(3)?, r.get::<_, i64>(4)?)))?;
+        let mut places = Vec::new();
+        for row in rows {
+            let (city, region, country, count, sample) = row?;
+            let names: Option<String> = self.db.query_row("SELECT place FROM assets_fts WHERE rowid = ?1", [sample], |r| r.get(0)).optional()?.flatten();
+            places.push(PlaceRow { city, region, country, names: names.unwrap_or_default(), count });
+        }
+        Ok(FolderFacets {
+            years: years.into_iter().filter_map(|(y, n)| Some((y.parse().ok()?, n))).collect(),
+            places,
+            cameras: counted(&format!("SELECT a.camera_model, COUNT(*) FROM assets a WHERE a.camera_model IS NOT NULL AND a.camera_model <> '' AND {PRESENT} GROUP BY 1 ORDER BY 2 DESC"))?,
+            kinds: counted(&format!("SELECT a.kind, COUNT(*) FROM assets a WHERE a.kind IS NOT NULL AND {PRESENT} GROUP BY 1 ORDER BY 2 DESC"))?,
+        })
+    }
+
+    /// Every picture with the time it was taken, newest first; those without a time last.
+    pub fn by_date(&self) -> Result<Vec<(i64, Option<i64>)>> {
+        let mut q = self.db.prepare("SELECT id, taken_at FROM assets WHERE width IS NOT NULL AND canonical_asset_id IS NULL ORDER BY taken_at IS NULL, taken_at DESC, id DESC")?;
+        let rows = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Pictures not yet sorted by kind, each with the item that holds its whole-picture vector.
+    pub fn pending_kinds(&self) -> Result<Vec<(i64, i64)>> {
+        let mut q = self.db.prepare("SELECT a.id, i.id FROM assets a JOIN items i ON i.asset_id = a.id AND i.obj_idx = -1 WHERE a.kind_margin IS NULL AND i.sem_vec IS NOT NULL")?;
+        let rows = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Record each picture's kind and how clear the call was. No kind: too close to call.
+    pub fn set_kinds(&mut self, rows: &[(i64, Option<&str>, f32)]) -> Result<()> {
+        let tx = self.db.transaction()?;
+        for (id, kind, margin) in rows {
+            tx.execute("UPDATE assets SET kind = ?2, kind_margin = ?3 WHERE id = ?1", params![id, kind, *margin as f64])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Forget every picture's kind: the way of telling them apart changed.
+    pub fn clear_kinds(&self) -> Result<()> {
+        self.db.execute("UPDATE assets SET kind = NULL, kind_margin = NULL WHERE kind_margin IS NOT NULL", [])?;
+        Ok(())
+    }
+
+    /// Kind and margin of every sorted picture, for checking the sorting by eye.
+    pub fn kinds(&self) -> Result<Vec<(String, Option<String>, f64)>> {
+        let mut q = self.db.prepare("SELECT (SELECT rel_path FROM files f WHERE f.asset_id = a.id LIMIT 1), a.kind, a.kind_margin FROM assets a WHERE a.kind_margin IS NOT NULL ORDER BY 1")?;
+        let rows = q.query_map([], |r| Ok((r.get::<_, Option<String>>(0)?.unwrap_or_default(), r.get(1)?, r.get(2)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     pub fn present_assets(&self) -> Result<Vec<u32>> {

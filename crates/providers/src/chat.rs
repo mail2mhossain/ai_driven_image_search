@@ -126,6 +126,7 @@ pub fn read_query(text: &str, query: &str) -> Option<ParsedQuery> {
         before: date("before"),
         place: word("place"),
         kind: word("kind").filter(|k| ["photo", "screenshot", "document", "drawing"].contains(&k.as_str())),
+        ..ParsedQuery::default()
     })
 }
 

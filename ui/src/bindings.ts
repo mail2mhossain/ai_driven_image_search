@@ -62,12 +62,27 @@ export const commands = {
 	 */
 	downloadModels: (onProgress: Channel<DownloadProgress_Serialize>, options?: InvokeOptions) => __TAURI_INVOKE<null>("download_models", { onProgress }, options),
 	cancelDownload: (options?: InvokeOptions) => __TAURI_INVOKE<void>("cancel_download", undefined, options),
-	/** Search by text in the given folders, in English or Bengali. */
-	searchText: (query: string, folderIds: string[], limit: number, options?: InvokeOptions) => __TAURI_INVOKE<SearchResponse_Serialize>("search_text", { query, folderIds, limit }, options),
+	/**
+	 * Search by text in the given folders, in English or Bengali.
+	 * 
+	 * Dates, places, cameras and kinds named in the query become filters, read by fixed rules
+	 * or by the API chosen for reading the query. `filters` are the ones chosen in the filter
+	 * bar, which win; `keep` names the kinds of filter ("date", "place", "camera", "kind") the
+	 * user removed, whose words then stay in the query.
+	 */
+	searchText: (query: string, folderIds: string[], limit: number, filters: Filters_Deserialize, keep: string[], options?: InvokeOptions) => __TAURI_INVOKE<SearchResponse_Serialize>("search_text", { query, folderIds, limit, filters, keep }, options),
+	/** What the given folders' pictures can be filtered by. */
+	facets: (folderIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<Facets>("facets", { folderIds }, options),
+	/**
+	 * Where in a result the thing a phrase names is: boxes as x1, y1, x2, y2 in 0..1 of the
+	 * picture. Asked for one result at a time, when the user opens it; answers are kept for
+	 * the session. With the engine on this PC the phrase must be in English.
+	 */
+	pointAt: (folderId: string, assetId: number, phrase: string, options?: InvokeOptions) => __TAURI_INVOKE<((number | null)[])[]>("point_at", { folderId, assetId, phrase }, options),
 	/** Open a query picture: a small copy for the window to show, and the objects found in it. */
 	openQueryPicture: (query: ImageQuery_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<QueryPicture>("open_query_picture", { query }, options),
 	/** Search by image in the given folders. */
-	searchImage: (query: ImageQuery_Deserialize, folderIds: string[], limit: number, options?: InvokeOptions) => __TAURI_INVOKE<SearchResponse_Serialize>("search_image", { query, folderIds, limit }, options),
+	searchImage: (query: ImageQuery_Deserialize, folderIds: string[], limit: number, filters: Filters_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SearchResponse_Serialize>("search_image", { query, folderIds, limit, filters }, options),
 	/**
 	 * What Settings → Engines shows: every role, and for the ones with a choice, every engine
 	 * and model that can serve it.
@@ -143,6 +158,15 @@ export type ApiStatus = {
 	retention: string,
 	/**  The model the Test button asks. */
 	test_model: string,
+};
+
+/**  A filter a search ran with, for the chip the user can remove. */
+export type AppliedFilter = {
+	/**  "date", "place", "camera" or "kind". */
+	field: string,
+	label: string,
+	/**  Read out of the typed query (true) or chosen in the filter bar (false). */
+	from_query: boolean,
 };
 
 export type Choice = {
@@ -290,9 +314,59 @@ export type Engines_Serialize = {
 	rerank: Choice,
 };
 
+/**  One value a filter can take, with how many pictures have it. */
+export type FacetValue = {
+	value: string,
+	label: string,
+	count: number,
+};
+
+/**  What the searched folders offer to filter by. */
+export type Facets = {
+	years: FacetValue[],
+	places: FacetValue[],
+	cameras: FacetValue[],
+	kinds: FacetValue[],
+};
+
 export type FileError = {
 	rel_path: string,
 	message: string,
+};
+
+/**  What a search is limited to. Every field is optional; an empty one limits nothing. */
+export type Filters = Filters_Serialize | Filters_Deserialize;
+
+/**  What a search is limited to. Every field is optional; an empty one limits nothing. */
+export type Filters_Deserialize = {
+	/**  Taken on or after this day (YYYY-MM-DD). */
+	after?: string | null,
+	/**  Taken on or before this day. */
+	before?: string | null,
+	/**  A city, region or country, as the index names it. */
+	place?: string | null,
+	/**  A camera model. */
+	camera?: string | null,
+	/**  Only this kind: photo, screenshot, document or graphic. */
+	kind?: string | null,
+	/**  Leave this kind out. */
+	not_kind?: string | null,
+};
+
+/**  What a search is limited to. Every field is optional; an empty one limits nothing. */
+export type Filters_Serialize = {
+	/**  Taken on or after this day (YYYY-MM-DD). */
+	after: string | null,
+	/**  Taken on or before this day. */
+	before: string | null,
+	/**  A city, region or country, as the index names it. */
+	place: string | null,
+	/**  A camera model. */
+	camera: string | null,
+	/**  Only this kind: photo, screenshot, document or graphic. */
+	kind: string | null,
+	/**  Leave this kind out. */
+	not_kind: string | null,
 };
 
 export type Folder = Folder_Serialize | Folder_Deserialize;
@@ -674,12 +748,22 @@ export type SearchResponse_Deserialize = {
 	hits: SearchHit_Deserialize[],
 	coverage: Coverage_Deserialize[],
 	took_ms: number | null,
+	/**  What was searched for once the filters were taken out of the query. */
+	visual_query: string,
+	filters: AppliedFilter[],
+	/**  Something the user should know about how the query was read. */
+	note?: string | null,
 };
 
 export type SearchResponse_Serialize = {
 	hits: SearchHit_Serialize[],
 	coverage: Coverage_Serialize[],
 	took_ms: number | null,
+	/**  What was searched for once the filters were taken out of the query. */
+	visual_query: string,
+	filters: AppliedFilter[],
+	/**  Something the user should know about how the query was read. */
+	note: string | null,
 };
 
 export type Settings = Settings_Serialize | Settings_Deserialize;
@@ -756,7 +840,12 @@ export type Stage =
 /**  Objects in each picture, and the vectors that search by image needs. */
 "objects" | 
 /**  A caption for each picture and the text seen in it. The slow stage. */
-"text";
+"text" | 
+/**
+ *  Sorting pictures into photos, screenshots, documents and graphics, from the vectors
+ *  already made.
+ */
+"kinds";
 
 /**  What one request used. Zero for a model on this PC. */
 export type Usage = {

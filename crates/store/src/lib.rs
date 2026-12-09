@@ -5,7 +5,7 @@ mod index;
 mod vectors;
 
 pub use app::{AddError, AppStore};
-pub use index::{Added, AssetInfo, AssetText, IndexDb, ItemInfo, KeywordHit, KnownFile, NewAsset, NewObject, Pending, TextRecord, WriterLock, f16_bytes};
+pub use index::{Added, AssetInfo, AssetText, FolderFacets, IndexDb, ItemInfo, PlaceRow, KeywordHit, KnownFile, NewAsset, NewObject, Pending, TextRecord, WriterLock, f16_bytes};
 pub use vectors::{Hit, VecReader, VecWriter, VectorIndex, create_empty, current_cache, ensure_cache};
 
 use std::path::{Path, PathBuf};

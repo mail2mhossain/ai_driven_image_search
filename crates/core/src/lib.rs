@@ -1,6 +1,7 @@
 //! Pure domain types and rules. No I/O and no model code.
 pub mod fusion;
 pub mod keywords;
+pub mod query;
 pub mod roles;
 
 pub use roles::{Choice, Engines, Role};
@@ -270,6 +271,9 @@ pub enum Stage {
     Objects,
     /// A caption for each picture and the text seen in it. The slow stage.
     Text,
+    /// Sorting pictures into photos, screenshots, documents and graphics, from the vectors
+    /// already made.
+    Kinds,
 }
 
 impl Progress {
@@ -376,11 +380,67 @@ pub struct Coverage {
     pub excluded: Option<String>,
 }
 
+/// What a search is limited to. Every field is optional; an empty one limits nothing.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(default)]
+pub struct Filters {
+    /// Taken on or after this day (YYYY-MM-DD).
+    pub after: Option<String>,
+    /// Taken on or before this day.
+    pub before: Option<String>,
+    /// A city, region or country, as the index names it.
+    pub place: Option<String>,
+    /// A camera model.
+    pub camera: Option<String>,
+    /// Only this kind: photo, screenshot, document or graphic.
+    pub kind: Option<String>,
+    /// Leave this kind out.
+    pub not_kind: Option<String>,
+}
+
+impl Filters {
+    pub fn is_empty(&self) -> bool {
+        *self == Filters::default()
+    }
+}
+
+/// A filter a search ran with, for the chip the user can remove.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct AppliedFilter {
+    /// "date", "place", "camera" or "kind".
+    pub field: String,
+    pub label: String,
+    /// Read out of the typed query (true) or chosen in the filter bar (false).
+    pub from_query: bool,
+}
+
+/// One value a filter can take, with how many pictures have it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct FacetValue {
+    pub value: String,
+    pub label: String,
+    pub count: u32,
+}
+
+/// What the searched folders offer to filter by.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, Type)]
+pub struct Facets {
+    pub years: Vec<FacetValue>,
+    pub places: Vec<FacetValue>,
+    pub cameras: Vec<FacetValue>,
+    pub kinds: Vec<FacetValue>,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, Type)]
 pub struct SearchResponse {
     pub hits: Vec<SearchHit>,
     pub coverage: Vec<Coverage>,
     pub took_ms: f64,
+    /// What was searched for once the filters were taken out of the query.
+    pub visual_query: String,
+    pub filters: Vec<AppliedFilter>,
+    /// Something the user should know about how the query was read.
+    pub note: Option<String>,
 }
 
 /// Where the query picture of a search by image comes from.

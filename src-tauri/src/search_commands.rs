@@ -1,7 +1,7 @@
 //! Commands for the model files and for the two searches.
 use crate::commands::{Answer, text, with_index};
 use crate::{AppState, Download};
-use smriti_core::{DownloadProgress, FileKind, ImageQuery, ModelFileStatus, ModelsStatus, QueryPicture, RunState, SearchResponse};
+use smriti_core::{DownloadProgress, Facets, FileKind, Filters, ImageQuery, ModelFileStatus, ModelsStatus, QueryPicture, RunState, SearchResponse};
 use smriti_inference::Kind;
 use smriti_inference::manifest::{Manifest, installed};
 use smriti_search::Scope;
@@ -113,13 +113,93 @@ fn scopes(state: &AppState, folder_ids: &[String]) -> Answer<Vec<Scope>> {
 }
 
 /// Search by text in the given folders, in English or Bengali.
+///
+/// Dates, places, cameras and kinds named in the query become filters, read by fixed rules
+/// or by the API chosen for reading the query. `filters` are the ones chosen in the filter
+/// bar, which win; `keep` names the kinds of filter ("date", "place", "camera", "kind") the
+/// user removed, whose words then stay in the query.
 #[tauri::command(async)]
-pub fn search_text(state: State<AppState>, query: String, folder_ids: Vec<String>, limit: u32) -> Answer<SearchResponse> {
+pub fn search_text(app: AppHandle, state: State<AppState>, query: String, folder_ids: Vec<String>, limit: u32, filters: Filters, keep: Vec<String>) -> Answer<SearchResponse> {
     let engine = state.engine().map_err(text)?;
     if !engine.files_installed(&[Kind::SemText]) {
         return Err("The model files are not downloaded yet.".into());
     }
-    state.searcher.text(&engine, &scopes(&state, &folder_ids)?, &query, limit.clamp(1, 500) as usize).map_err(text)
+    let scopes = scopes(&state, &folder_ids)?;
+    let kept = |field: &str| keep.iter().any(|k| k == field);
+    let skip = smriti_core::query::Skip { date: kept("date"), place: kept("place"), camera: kept("camera"), kind: kept("kind") };
+    let local = state.searcher.read(&scopes, &query, skip).map_err(text)?;
+    let (mut parsed, note) = crate::engine_commands::router(&app).understand(&query, local.clone());
+    if parsed != local {
+        // An API read the query. It does not know which filters were removed or which
+        // places these folders have: a filter it should not have made is dropped, and if
+        // that leaves its wording of the query short of words, the typed query is searched.
+        let vocabulary = state.searcher.vocabulary(&scopes).map_err(text)?;
+        let known = parsed.place.as_ref().is_some_and(|p| vocabulary.places.iter().any(|v| v.value.eq_ignore_ascii_case(p)));
+        let dropped = (skip.date && (parsed.after.is_some() || parsed.before.is_some())) || (parsed.place.is_some() && (skip.place || !known)) || (skip.kind && parsed.kind.is_some());
+        if skip.date {
+            (parsed.after, parsed.before) = (None, None);
+        }
+        if skip.place || !known {
+            parsed.place = None;
+        }
+        if skip.kind {
+            parsed.kind = None;
+        }
+        if dropped {
+            parsed.visual_query = local.visual_query.clone();
+        }
+    }
+    let (filters, chips) = smriti_core::query::combine(&parsed, &filters);
+    let mut response = state.searcher.text_filtered(&engine, &scopes, &parsed.visual_query, limit.clamp(1, 500) as usize, &smriti_search::Tuning::default(), &filters).map_err(text)?;
+    response.filters = chips;
+    response.note = note;
+    Ok(response)
+}
+
+/// What the given folders' pictures can be filtered by.
+#[tauri::command(async)]
+pub fn facets(state: State<AppState>, folder_ids: Vec<String>) -> Answer<Facets> {
+    state.searcher.facets(&scopes(&state, &folder_ids)?).map_err(text)
+}
+
+/// Where in a result the thing a phrase names is: boxes as x1, y1, x2, y2 in 0..1 of the
+/// picture. Asked for one result at a time, when the user opens it; answers are kept for
+/// the session. With the engine on this PC the phrase must be in English.
+#[tauri::command(async)]
+pub fn point_at(app: AppHandle, state: State<AppState>, folder_id: String, asset_id: u32, phrase: String) -> Answer<Vec<Vec<f32>>> {
+    let phrase = phrase.trim().to_owned();
+    if phrase.is_empty() {
+        return Ok(Vec::new());
+    }
+    let key = (folder_id.clone(), asset_id, phrase.clone());
+    if let Some(found) = state.pointed.lock().unwrap().get(&key) {
+        return Ok(found.clone());
+    }
+    let info = with_index(&state, &folder_id, |ix| ix.asset_info(asset_id as i64))?.ok_or("That picture is no longer in the folder.")?;
+    // The small copy is enough to point with, and opens at once whatever the file's format.
+    let small = image::open(&info.thumb).map_err(|e| format!("The picture's small copy could not be opened: {e}"))?.to_rgb8();
+    let settings = state.settings();
+    let boxes: Vec<[f32; 4]> = if settings.engines.ground.is_local() {
+        if !phrase.is_ascii() {
+            return Err("Pointing on this PC needs the query in English.".into());
+        }
+        let engine = state.engine().map_err(text)?;
+        if !engine.files_installed(&[Kind::Describer]) {
+            return Err("The describing model is not downloaded yet.".into());
+        }
+        engine.ground(smriti_inference::Priority::Search, smriti_inference::prep::florence(&small), &phrase).map_err(text)?
+    } else {
+        let confirmed = state.store.lock().unwrap().cloud_opt_in(&folder_id).map_err(text)?;
+        let grounder = crate::engine_commands::router(&app).grounder(smriti_providers::Consent::Folder { confirmed }).map_err(|e| e.message)?.ok_or("No engine is set for pointing.")?;
+        grounder.ground(&small, &phrase).map_err(|e| e.message)?.boxes
+    };
+    let boxes: Vec<Vec<f32>> = boxes.into_iter().map(|b| b.to_vec()).collect();
+    let mut cache = state.pointed.lock().unwrap();
+    if cache.len() > 2000 {
+        cache.clear();
+    }
+    cache.insert(key, boxes.clone());
+    Ok(boxes)
 }
 
 /// The file a query names: a picture anywhere on the PC, or an indexed one.
@@ -179,7 +259,7 @@ pub fn open_query_picture(state: State<AppState>, query: ImageQuery) -> Answer<Q
 
 /// Search by image in the given folders.
 #[tauri::command(async)]
-pub fn search_image(state: State<AppState>, query: ImageQuery, folder_ids: Vec<String>, limit: u32) -> Answer<SearchResponse> {
+pub fn search_image(state: State<AppState>, query: ImageQuery, folder_ids: Vec<String>, limit: u32, filters: Filters) -> Answer<SearchResponse> {
     let engine = state.engine().map_err(text)?;
     if !engine.files_installed(&[Kind::SemImage]) {
         return Err("The model files are not downloaded yet.".into());
@@ -190,5 +270,8 @@ pub fn search_image(state: State<AppState>, query: ImageQuery, folder_ids: Vec<S
         Some(_) => return Err("A region is four numbers.".into()),
         None => None,
     };
-    state.searcher.image(&engine, &scopes(&state, &folder_ids)?, &img, region, query.scene_weight, limit.clamp(1, 500) as usize).map_err(text)
+    let (filters, chips) = smriti_core::query::combine(&Default::default(), &filters);
+    let mut response = state.searcher.image_filtered(&engine, &scopes(&state, &folder_ids)?, &img, region, query.scene_weight, limit.clamp(1, 500) as usize, &filters).map_err(text)?;
+    response.filters = chips;
+    Ok(response)
 }

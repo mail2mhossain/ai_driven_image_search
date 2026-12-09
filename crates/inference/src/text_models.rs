@@ -63,6 +63,25 @@ const TEXT_PROMPT: &str = "What is the text in the image?";
 /// A short caption is 8 to 20 tokens; the cut only stops a model that will not end.
 const CAPTION_TOKENS: usize = 48;
 const TEXT_TOKENS: usize = 192;
+const GROUND_PROMPT: &str = "Locate the phrases in the caption: ";
+/// A phrase and four numbers per box: room for a handful of boxes.
+const GROUND_TOKENS: usize = 64;
+
+/// The boxes in Florence-2's answer to a grounding question. It writes each as four
+/// tokens, <loc_x1><loc_y1><loc_x2><loc_y2>, in thousandths of the picture's width and height.
+pub(crate) fn boxes(answer: &str) -> Vec<[f32; 4]> {
+    let numbers: Vec<Option<f32>> = answer.split("<loc_").skip(1).map(|part| part.split('>').next().and_then(|n| n.parse::<f32>().ok())).collect();
+    let mut out: Vec<[f32; 4]> = Vec::new();
+    for four in numbers.as_chunks::<4>().0 {
+        if let [Some(x1), Some(y1), Some(x2), Some(y2)] = *four {
+            let b = [x1 / 1000.0, y1 / 1000.0, (x2 / 1000.0).min(1.0), (y2 / 1000.0).min(1.0)];
+            if b[2] > b[0] && b[3] > b[1] && !out.contains(&b) {
+                out.push(b);
+            }
+        }
+    }
+    out
+}
 /// Both the first and the end-of-text token of this model.
 const EOS: i64 = 2;
 
@@ -271,6 +290,14 @@ impl Florence {
             None
         };
         Ok((caption, text))
+    }
+
+    /// Where in a 768 x 768 picture the thing a phrase names is: boxes as x1, y1, x2, y2 in
+    /// 0..1. English phrases only. Empty when the model points at nothing.
+    pub fn ground(&mut self, rgb: &[u8], phrase: &str) -> Result<Vec<[f32; 4]>> {
+        let features = self.features(rgb)?;
+        let ids = self.generate(&features, &format!("{GROUND_PROMPT}{}", phrase.trim()), GROUND_TOKENS)?;
+        Ok(boxes(&self.text_of(&ids)?))
     }
 
     /// The picture part's answer to the test picture, averaged over its tokens.
@@ -590,5 +617,19 @@ impl CaptionEncoder {
 
     pub fn signature(&mut self) -> Result<Vec<f32>> {
         self.embed(TEST_TEXT)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn boxes_are_read_from_location_tokens() {
+        assert_eq!(boxes("a woman<loc_100><loc_250><loc_600><loc_999>gold earring<loc_300><loc_310><loc_340><loc_370>"), [[0.1, 0.25, 0.6, 0.999], [0.3, 0.31, 0.34, 0.37]]);
+        // A box cut short, one with no area and a repeated one are left out.
+        assert_eq!(boxes("x<loc_1><loc_2><loc_3>"), Vec::<[f32; 4]>::new());
+        assert_eq!(boxes("x<loc_500><loc_500><loc_500><loc_900>y<loc_0><loc_0><loc_10><loc_10>z<loc_0><loc_0><loc_10><loc_10>"), [[0.0, 0.0, 0.01, 0.01]]);
+        assert!(boxes("no boxes here").is_empty());
     }
 }

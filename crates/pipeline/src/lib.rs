@@ -9,6 +9,7 @@
 //! slow one, writes a caption for each picture and reads the text in it.
 pub mod decode;
 mod describe;
+pub mod kinds;
 pub mod geocode;
 
 pub use describe::LocalDescriber;
@@ -255,6 +256,13 @@ pub fn index_folder(folder_id: &str, root: &Path, index_dir: &Path, options: &Op
         && !control.cancelled()
     {
         model_stages(&mut ix, root, engine, spaces, options.max_objects, control, &mut progress, on_progress).inspect_err(|e| {
+            progress.state = RunState::Failed;
+            progress.message = Some(format!("{e:#}"));
+            on_progress(&progress);
+        })?;
+    }
+    if let Some(engine) = options.engine.filter(|e| !control.cancelled() && e.files_installed(&[Kind::SemImage, Kind::SemText])) {
+        kind_stage(&mut ix, engine, &mut progress, on_progress).inspect_err(|e| {
             progress.state = RunState::Failed;
             progress.message = Some(format!("{e:#}"));
             on_progress(&progress);
@@ -529,6 +537,31 @@ struct Written {
 /// The Text stage: a caption and the text of every picture that has none, and the vector
 /// of each caption. A picture is written in one transaction, so a run stopped here loses
 /// nothing and the next one goes on with the pictures still waiting.
+/// Sort the pictures that have a vector and no kind yet. Quick: one comparison per picture
+/// with vectors already stored; the wait is for the query encoder to load.
+fn kind_stage(ix: &mut IndexDb, engine: &Engine, progress: &mut Progress, on_progress: &mut dyn FnMut(&Progress)) -> Result<()> {
+    let version = format!("{}:{}", kinds::VERSION, engine.space_tag(Kind::SemImage)?);
+    if ix.meta("kind_version")?.as_deref() != Some(&version) {
+        ix.clear_kinds()?;
+        ix.set_meta("kind_version", &version)?;
+    }
+    let waiting = ix.pending_kinds()?;
+    if waiting.is_empty() {
+        return Ok(());
+    }
+    progress.stage = Stage::Kinds;
+    on_progress(progress);
+    let labels = kinds::Labels::make(engine)?;
+    let mut rows = Vec::with_capacity(waiting.len());
+    for (asset_id, item_id) in waiting {
+        if let Some(v) = ix.vector("sem", item_id)? {
+            let (kind, margin) = labels.classify(&v);
+            rows.push((asset_id, (margin >= kinds::MIN_MARGIN).then_some(kind), margin));
+        }
+    }
+    ix.set_kinds(&rows)
+}
+
 fn text_stage(ix: &mut IndexDb, root: &Path, engine: Option<&Engine>, describer: &dyn Describer, control: &Control, progress: &mut Progress, on_progress: &mut dyn FnMut(&Progress)) -> Result<()> {
     // The caption encoder may be missing (its file is not downloaded yet): captions are
     // written without vectors, and a later run adds them.

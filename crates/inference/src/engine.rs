@@ -106,6 +106,7 @@ enum Job {
     Detect(Vec<u8>, Reply<Vec<Detection>>),
     Text(String, Reply<Vec<f32>>),
     Describe(Vec<u8>, bool, Reply<(String, Option<String>)>),
+    Ground(Vec<u8>, String, Reply<Vec<[f32; 4]>>),
     Read(Arc<image::RgbImage>, Reply<Vec<TextLine>>),
     Caption(String, Reply<Vec<f32>>),
     Load(Kind, Reply<()>),
@@ -185,6 +186,12 @@ impl Engine {
     /// `read_text`, the text Florence-2 sees in it (Latin script only).
     pub fn describe(&self, priority: Priority, rgb: Vec<u8>, read_text: bool) -> Result<(String, Option<String>)> {
         self.ask(&self.describe, priority, |r| Job::Describe(rgb, read_text, r))
+    }
+
+    /// Where in a 768 x 768 RGB picture (see `prep::florence`) the thing an English phrase
+    /// names is: boxes as x1, y1, x2, y2 in 0..1 of the picture.
+    pub fn ground(&self, priority: Priority, rgb: Vec<u8>, phrase: &str) -> Result<Vec<[f32; 4]>> {
+        self.ask(&self.describe, priority, |r| Job::Ground(rgb, phrase.to_owned(), r))
     }
 
     /// The lines of text in a picture at its full size, Bengali and Latin, each with how
@@ -304,6 +311,10 @@ impl Worker {
                 }))),
                 Job::Describe(rgb, read_text, reply) => drop(reply.send(self.model(Kind::Describer).and_then(|m| match m {
                     Model::Florence(f) => f.describe(&rgb, read_text),
+                    _ => bail!("not a describer"),
+                }))),
+                Job::Ground(rgb, phrase, reply) => drop(reply.send(self.model(Kind::Describer).and_then(|m| match m {
+                    Model::Florence(f) => f.ground(&rgb, &phrase),
                     _ => bail!("not a describer"),
                 }))),
                 Job::Read(picture, reply) => drop(reply.send(self.model(Kind::Reader).and_then(|m| match m {

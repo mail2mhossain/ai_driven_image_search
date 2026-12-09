@@ -13,7 +13,7 @@ fn scopes(store: &AppStore, ids: &str) -> Result<Vec<Scope>> {
     ids.split(',').map(|id| Ok(Scope { folder_id: store.folder(id)?.id, index_dir: store.index_dir(id) })).collect()
 }
 
-fn picture(path: &Path) -> Result<image::RgbImage> {
+pub fn picture(path: &Path) -> Result<image::RgbImage> {
     let kind = FileKind::of(path.extension().and_then(|e| e.to_str()).unwrap_or(""));
     let bytes = std::fs::read(path).with_context(|| format!("read {}", path.display()))?;
     smriti_pipeline::decode::upright(&bytes, path, kind).map_err(|e| match e {
@@ -45,7 +45,14 @@ fn show(r: &SearchResponse) {
 pub fn text(profile: Profile, use_gpu: bool, ids: &str, query: &str, limit: usize) -> Result<()> {
     let engine = models::engine(profile, use_gpu)?;
     let store = AppStore::open(&smriti_platform::data_dir()?)?;
-    show(&Searcher::default().text(&engine, &scopes(&store, ids)?, query, limit)?);
+    let (searcher, scope) = (Searcher::default(), scopes(&store, ids)?);
+    // As the app reads it: the rules take the dates, places, cameras and kinds out.
+    let parsed = searcher.read(&scope, query, Default::default())?;
+    let (filters, chips) = smriti_core::query::combine(&parsed, &Default::default());
+    if !chips.is_empty() {
+        println!("looking for: {:?}   filters: {}", parsed.visual_query, chips.iter().map(|c| format!("{} = {}", c.field, c.label)).collect::<Vec<_>>().join(", "));
+    }
+    show(&searcher.text_filtered(&engine, &scope, &parsed.visual_query, limit, &Tuning::default(), &filters)?);
     Ok(())
 }
 

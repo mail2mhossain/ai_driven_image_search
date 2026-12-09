@@ -747,9 +747,10 @@ and reranking. 5b can be cut or postponed without touching 5a.
 
 Tasks (5a: the parser, image type, filters, `Grounder`, region select; 5b: the rest):
 
-- [ ] Rule-based query parser: years, months, date ranges, place names from the folder's own
+- [x] Rule-based query parser: years, months, date ranges, place names from the folder's own
       values, camera names → filters; the rest is the visual query. Bengali digits and month
       names are normalised, and place names match through GeoNames alternate names.
+      *As built (5a): `crates/core/src/query.rs`. Years, a month beside a year, ranges ("2019 to 2021", "২০১৯ থেকে ২০২১"), "after", "before", "since", "last year", "this month", "yesterday" and their Bengali forms; Bengali digits and month names; places and camera models, but only those that pictures of the searched folders have, so "Paris" stays a word unless a picture was taken there. Bengali place names come from the line of names the keyword index already holds, and a Bengali name also matches with its case ending (ঢাকায়). A month without a year is not a date. Each filter read from the query is shown as a chip; removing the chip puts its words back into the query. With filters and no other words, the pictures that pass are listed newest first. **Limits:** country names in Bengali are a short fixed list; a camera is recognised by its full model name only.*
 - [ ] English version of a Bengali query: the `QueryRewriter` call below also returns an English
       version when the query is Bengali; both are searched and fused. Checked on the gold set:
       Bengali queries with and without it.
@@ -779,15 +780,19 @@ Tasks (5a: the parser, image type, filters, `Grounder`, region select; 5b: the r
       as a filter chip ("screenshots only", "hide documents") and understood by the query parser
       in English and Bengali. Accuracy is checked on a hand-labelled sample of a few hundred
       images before the filter is shown by default.
-- [ ] Filters as SQL producing the allowed set; `facets()` for years, places and cameras; filter
+      *As built (5a): `crates/pipeline/src/kinds.rs`, a Kinds stage after the vectors, two phrases per kind, label kept when the best kind leads the second by 0.01 or more. The parser applies it only when the query says so outright ("only screenshots", "no documents", "স্ক্রিনশট ছাড়া"); in "a screenshot of a web page" the word stays a word. **The accuracy check is far short of the plan:** 64 test pictures, judged from their captions and not one by one by eye. 55 got a label and 9 stayed without; of the 55, three are wrong (a subway sign and a logo called screenshots, a quote card called a screenshot rather than a graphic) and one is arguable. The filter is in the UI because it acts only when asked for; the few-hundred-picture check on a real folder is still owed.*
+- [x] Filters as SQL producing the allowed set; `facets()` for years, places and cameras; filter
       chips in the UI that the user can remove.
+      *As built (5a): `IndexDb::allowed` and `facets`; the allowed set is intersected with the pictures whose file is still there and limits all three text lists and both image lists. The Search screen has a filter bar (year, place, camera, kind) fed by the facets of the searched folders; a list with nothing in it is not shown.*
 - [ ] `Grounder`: local Florence-2 phrase grounding, plus a Gemini implementation (Claude and
       GPT only if their boxes prove usable); lazy, only for visible results that matched as whole images, streamed to
       the UI and cached per asset and query.
+      *As built (5a), in part: Florence-2 phrase grounding runs from Rust (`Engine::ground`), and the Gemini, Claude and GPT grounders of Phase 3 are reached through the same command when one is chosen in Settings. **It points at one result, when the user opens it**, not at every visible result: a picture takes about two seconds (Phase 0), and results whose object vectors already matched the words have their box from Phase 2 at once. Answers are kept for the session, not in the index. On this PC the phrase must be in English. Whether Claude's and GPT's boxes are usable is untested (no API call has been made).*
 - [ ] `Reranker`: an optional step, off by default, that gives the top 20 thumbnails and the
       query to a vision model (an API, or the in-app language model if its image input and speed
       allow) and reorders them; results appear first and reorder afterwards.
-- [ ] Region select on the query image in search by image.
+- [x] Region select on the query image in search by image.
+      *As built (5a): a rectangle dragged on the query picture becomes the query, beside the object boxes of Phase 2.*
 
 Local and API in this phase: query understanding defaults to rules and grounding to Florence-2,
 both on this PC; each can be switched to an API in Settings. Reranking is off by default; it has
@@ -802,6 +807,18 @@ visible results within a few seconds (end of 5a). For 5b: gold-set numbers with 
 reranking, with its added latency recorded, so the default can be decided. The gold set gains compound queries and
 event-level queries, and results are recorded with and without sub-query splitting and with and
 without the event bonus; each stays on by default only if it helps.
+
+**State of the phase.** 5a is built: the rule-based parser, image type, filters, pointing and
+region select. 5b is not started: the English version of a Bengali query, the LLM query
+rewriter beyond what Phase 3 wired (an API chosen for reading the query is now called, and
+its dates, place and kind become filters; its rewrites and sub-queries are not used yet),
+compound queries, events and reranking.
+
+5a exit check: "beach 2023" and "সমুদ্র সৈকত ২০২৩" both read as the words plus the year 2023
+(unit tests), and on the test folders "sign 2023" and "সাইনবোর্ড ২০২৩" return only the one
+picture taken in 2023. With an LLM engine: not run, no API call has been made. A box on an
+opened result: only the first call was timed in this build, 12 to 30 s with the model
+loading; Phase 0 measured about 2 s a picture once it is loaded.
 
 ---
 

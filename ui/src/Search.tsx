@@ -4,6 +4,8 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   commands,
+  type Facets,
+  type Filters_Deserialize as Filters,
   type Folder_Serialize as Folder,
   type ImageQuery_Deserialize as ImageQuery,
   type QueryPicture,
@@ -34,6 +36,9 @@ export default function Search({ folders, models, visible, versions }: Props) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [openKey, setOpenKey] = useState<string | null>(null);
+  const [filters, setFilters] = useState<Filters>({}); // chosen in the filter bar
+  const [keep, setKeep] = useState<string[]>([]); // kinds of filter not to read out of the query
+  const [facets, setFacets] = useState<Facets | null>(null);
   const latest = useRef(0);
 
   const available = folders.filter((f) => !f.missing);
@@ -56,16 +61,34 @@ export default function Search({ folders, models, visible, versions }: Props) {
     }
   }, []);
 
+  const filtersKey = JSON.stringify(filters);
+  const filtered = Object.values(filters).some((v) => v != null);
+  const keepKey = keep.join(",");
+  // A new question starts with every filter the rules can read out of it.
   const searchText = (query: string) => {
     setAsked(query);
-    if (query.trim() && ids.length) run("text", () => commands.searchText(query, ids, LIMIT));
-    else setResults((old) => ({ ...old, text: null }));
+    setKeep([]);
   };
-  // The scope or the index changed: ask the same question again.
+  // The question, the filters, the scope or the index changed: ask again.
   useEffect(() => {
-    if (asked.trim() && idsKey) run("text", () => commands.searchText(asked, idsKey.split(","), LIMIT));
+    if ((asked.trim() || filtered) && idsKey) run("text", () => commands.searchText(asked, idsKey.split(","), LIMIT, filters, keep));
+    else setResults((old) => ({ ...old, text: null }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asked, filtersKey, keepKey, idsKey, versionKey]);
+
+  useEffect(() => {
+    if (idsKey) commands.facets(idsKey.split(",")).then(setFacets).catch(() => setFacets(null));
+    else setFacets(null);
   }, [idsKey, versionKey]);
+
+  // A chip was removed: a filter from the bar is cleared; one read out of the query is not
+  // read again, and its words go back to being searched for.
+  const removeFilter = (field: string, fromQuery: boolean) => {
+    if (fromQuery) setKeep((k) => [...k, field]);
+    else if (field === "date") setFilters((f) => ({ ...f, after: null, before: null }));
+    else if (field === "kind") setFilters((f) => ({ ...f, kind: null, not_kind: null }));
+    else setFilters((f) => ({ ...f, [field]: null }));
+  };
 
   const choose = useCallback((next: Source) => {
     setMode("image");
@@ -81,9 +104,10 @@ export default function Search({ folders, models, visible, versions }: Props) {
   useEffect(() => {
     if (!source || !picture || !idsKey) return;
     const query: ImageQuery = { ...source, region, scene_weight: sceneWeight };
-    const timer = setTimeout(() => run("image", () => commands.searchImage(query, idsKey.split(","), LIMIT)), 120);
+    const timer = setTimeout(() => run("image", () => commands.searchImage(query, idsKey.split(","), LIMIT, filters)), 120);
     return () => clearTimeout(timer);
-  }, [source, picture, region, sceneWeight, idsKey, versionKey, run]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [source, picture, region, sceneWeight, idsKey, versionKey, filtersKey, run]);
 
   // A picture file dropped on the window becomes the query.
   useEffect(() => {
@@ -150,6 +174,8 @@ export default function Search({ folders, models, visible, versions }: Props) {
         <Scope folders={available} ids={ids} onChange={setScope} />
       </div>
 
+      {facets && <FilterBar facets={facets} filters={filters} onChange={setFilters} />}
+
       {problem && (
         <p role="alert" className="selectable border-b border-line bg-bad/10 px-4 py-2 text-bad">
           {problem}
@@ -163,7 +189,7 @@ export default function Search({ folders, models, visible, versions }: Props) {
         <div className="min-h-0 flex-1 overflow-y-auto">
           {!ready && <div className="px-4">{models.models ? <ModelDownload state={models} /> : null}</div>}
           {ready && available.length === 0 && <p className="p-8 text-center text-soft">Add a folder of pictures on the Folders screen to search it.</p>}
-          {ready && response && <Notes response={response} folders={folders} mode={mode} busy={busy} />}
+          {ready && response && <Notes response={response} folders={folders} mode={mode} busy={busy} onRemove={removeFilter} />}
           {ready && !response && !busy && available.length > 0 && (
             <p className="p-8 text-center text-soft">
               {mode === "text" ? "Type what the picture shows: a place, a thing, a moment. Bengali and English both work." : "Choose a picture to find the same object, the same place or the same kind of scene."}
@@ -179,7 +205,7 @@ export default function Search({ folders, models, visible, versions }: Props) {
           )}
           {ready && response && response.hits.length === 0 && !response.coverage.every((c) => c.excluded) && <p className="p-8 text-center text-soft">Nothing was found.</p>}
         </div>
-        {opened && <Detail hit={opened} folder={folders.find((f) => f.id === opened.folder_id)?.display_name} onClose={() => setOpenKey(null)} />}
+        {opened && <Detail hit={opened} phrase={mode === "text" ? (response?.visual_query ?? "") : ""} folder={folders.find((f) => f.id === opened.folder_id)?.display_name} onClose={() => setOpenKey(null)} />}
       </div>
     </div>
   );
@@ -215,7 +241,7 @@ function Scope({ folders, ids, onChange }: { folders: Folder[]; ids: string[]; o
 }
 
 /** What the search covered: folders still being indexed, and folders left out with the reason. */
-function Notes({ response, folders, mode, busy }: { response: Response; folders: Folder[]; mode: Mode; busy: boolean }) {
+function Notes({ response, folders, mode, busy, onRemove }: { response: Response; folders: Folder[]; mode: Mode; busy: boolean; onRemove: (field: string, fromQuery: boolean) => void }) {
   const name = (id: string) => folders.find((f) => f.id === id)?.display_name ?? id;
   const notes: { text: string; warn: boolean }[] = [];
   for (const c of response.coverage) {
@@ -230,6 +256,22 @@ function Notes({ response, folders, mode, busy }: { response: Response; folders:
         {count(response.hits.length)} {response.hits.length === 1 ? "picture" : "pictures"}
         {response.hits.length === LIMIT ? " (the best 100)" : ""} · {Math.round(response.took_ms ?? 0)} ms{busy ? " · searching…" : ""}
       </p>
+      {response.filters.length > 0 && (
+        <p className="mt-1 flex flex-wrap items-center gap-1.5">
+          {mode === "text" && response.visual_query && <span>Looking for “{response.visual_query}”</span>}
+          {response.filters.map((f) => (
+            <button
+              key={f.field}
+              onClick={() => onRemove(f.field, f.from_query)}
+              title={f.from_query ? "Read out of the query. Click to search for these words instead." : "Chosen in the filter bar. Click to remove."}
+              className="rounded-full border border-accent bg-accent/15 px-2.5 py-0.5 text-accent hover:bg-accent/25"
+            >
+              {f.label} ✕
+            </button>
+          ))}
+        </p>
+      )}
+      {response.note && <p className="text-warn">{response.note}</p>}
       {notes.map((n) => (
         <p key={n.text} className={n.warn ? "text-warn" : ""}>
           {n.text}
@@ -239,7 +281,83 @@ function Notes({ response, folders, mode, busy }: { response: Response; folders:
   );
 }
 
-const listName: Record<string, string> = { words: "what the picture shows", caption: "its description", keywords: "words in its description or text", object: "same object or place", scene: "same kind of scene" };
+const KINDS: [string, string][] = [
+  ["photo", "photos"],
+  ["screenshot", "screenshots"],
+  ["document", "documents"],
+  ["graphic", "graphics"],
+];
+
+/** The filters the searched folders offer. A list with nothing in it is not shown. */
+function FilterBar({ facets, filters, onChange }: { facets: Facets; filters: Filters; onChange: (f: Filters) => void }) {
+  if (!facets.years.length && !facets.places.length && !facets.cameras.length && !facets.kinds.length) return null;
+  const select = "max-w-48 rounded-md border border-line bg-panel px-2 py-1 text-ink";
+  const year = filters.after && filters.before && filters.after.slice(0, 4) === filters.before.slice(0, 4) ? filters.after.slice(0, 4) : "";
+  const kind = filters.kind ? `only:${filters.kind}` : filters.not_kind ? `not:${filters.not_kind}` : "";
+  const kinds = KINDS.filter(([k]) => facets.kinds.some((f) => f.value === k));
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-1.5 text-soft">
+      <span>Only</span>
+      {facets.years.length > 0 && (
+        <select aria-label="Year" className={select} value={year} onChange={(e) => onChange({ ...filters, after: e.target.value ? `${e.target.value}-01-01` : null, before: e.target.value ? `${e.target.value}-12-31` : null })}>
+          <option value="">any year</option>
+          {facets.years.map((y) => (
+            <option key={y.value} value={y.value}>
+              {y.label} ({count(y.count)})
+            </option>
+          ))}
+        </select>
+      )}
+      {facets.places.length > 0 && (
+        <select aria-label="Place" className={select} value={filters.place ?? ""} onChange={(e) => onChange({ ...filters, place: e.target.value || null })}>
+          <option value="">any place</option>
+          {facets.places.map((p) => (
+            <option key={p.value} value={p.value}>
+              {p.label} ({count(p.count)})
+            </option>
+          ))}
+        </select>
+      )}
+      {facets.cameras.length > 0 && (
+        <select aria-label="Camera" className={select} value={filters.camera ?? ""} onChange={(e) => onChange({ ...filters, camera: e.target.value || null })}>
+          <option value="">any camera</option>
+          {facets.cameras.map((c) => (
+            <option key={c.value} value={c.value}>
+              {c.label} ({count(c.count)})
+            </option>
+          ))}
+        </select>
+      )}
+      {kinds.length > 0 && (
+        <select
+          aria-label="Kind of picture"
+          className={select}
+          value={kind}
+          onChange={(e) => {
+            const [how, k] = e.target.value.split(":");
+            onChange({ ...filters, kind: how === "only" ? k : null, not_kind: how === "not" ? k : null });
+          }}
+        >
+          <option value="">any kind of picture</option>
+          {kinds.map(([k, plural]) => (
+            <option key={k} value={`only:${k}`}>
+              {plural} only ({count(facets.kinds.find((f) => f.value === k)?.count ?? 0)})
+            </option>
+          ))}
+          {kinds
+            .filter(([k]) => k !== "photo")
+            .map(([k, plural]) => (
+              <option key={`not-${k}`} value={`not:${k}`}>
+                hide {plural}
+              </option>
+            ))}
+        </select>
+      )}
+    </div>
+  );
+}
+
+const listName: Record<string, string> = { filters: "passes the filters", words: "what the picture shows", caption: "its description", keywords: "words in its description or text", object: "same object or place", scene: "same kind of scene" };
 
 /** A passage from the keyword index: the matched words arrive between two control characters. */
 function Snippet({ text }: { text: string }) {
@@ -262,8 +380,29 @@ function Snippet({ text }: { text: string }) {
 const modelName = (m: string) => (m.startsWith("local/") ? "Florence-2 and the text reader, on this PC" : m.replace("/", ": "));
 
 /** One result in full: its description, the text read in it, and why it was found. */
-function Detail({ hit, folder, onClose }: { hit: Hit; folder: string | undefined; onClose: () => void }) {
+function Detail({ hit, phrase, folder, onClose }: { hit: Hit; phrase: string; folder: string | undefined; onClose: () => void }) {
   const name = hit.rel_path.slice(hit.rel_path.lastIndexOf("/") + 1);
+  // A result that came without a box is pointed at when it is opened: that takes a second
+  // or two per picture, too long to do for every result.
+  const [pointed, setPointed] = useState<{ boxes: number[][]; state: "idle" | "busy" | "done" | "failed"; message?: string }>({ boxes: [], state: "idle" });
+  const stored = hit.bbox?.length === 4 ? [hit.bbox as number[]] : [];
+  useEffect(() => {
+    if (stored.length || !phrase.trim()) {
+      setPointed({ boxes: [], state: "idle" });
+      return;
+    }
+    let current = true;
+    setPointed({ boxes: [], state: "busy" });
+    commands
+      .pointAt(hit.folder_id, hit.asset_id, phrase)
+      .then((boxes) => current && setPointed({ boxes: boxes as number[][], state: "done" }))
+      .catch((e) => current && setPointed({ boxes: [], state: "failed", message: String(e) }));
+    return () => {
+      current = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hit.folder_id, hit.asset_id, phrase]);
+  const boxes = stored.length ? stored : pointed.boxes;
   return (
     <aside className="flex w-80 shrink-0 flex-col gap-3 overflow-y-auto border-l border-line p-4">
       <div className="flex items-start gap-2">
@@ -272,7 +411,15 @@ function Detail({ hit, folder, onClose }: { hit: Hit; folder: string | undefined
           ✕
         </button>
       </div>
-      <img src={convertFileSrc(hit.thumb)} alt={name} draggable={false} className="max-h-64 self-center rounded" />
+      <div className="relative self-center">
+        <img src={convertFileSrc(hit.thumb)} alt={name} draggable={false} className="block max-h-64 rounded" />
+        {boxes.map((b, i) => (
+          <div key={i} className="pointer-events-none absolute rounded-sm border-2 border-accent shadow-[0_0_0_1px_rgba(0,0,0,0.5)]" style={{ left: `${100 * b[0]}%`, top: `${100 * b[1]}%`, width: `${100 * (b[2] - b[0])}%`, height: `${100 * (b[3] - b[1])}%` }} />
+        ))}
+      </div>
+      {pointed.state === "busy" && <p className="text-soft">Looking for where “{phrase}” is in the picture…</p>}
+      {pointed.state === "done" && pointed.boxes.length === 0 && <p className="text-soft">No one part of the picture stands out for “{phrase}”.</p>}
+      {pointed.state === "failed" && <p className="text-soft">{pointed.message}</p>}
       <p className="selectable break-words text-soft">
         {[folder, hit.rel_path, `${hit.width} × ${hit.height}`, day(hit.taken_at), hit.place].filter(Boolean).join(" · ")}
       </p>
@@ -374,10 +521,41 @@ function Result({ hit, mode, folder, open, onOpen, onSimilar }: { hit: Hit; mode
 function QueryPanel(props: { picture: QueryPicture; region: number[] | null; onRegion: (r: number[] | null) => void; sceneWeight: number; onSceneWeight: (w: number) => void; objectsReady: boolean }) {
   const { picture, region, onRegion, sceneWeight, onSceneWeight, objectsReady } = props;
   const same = (a: number[] | null, b: (number | null)[]) => a != null && a.every((v, i) => v === b[i]);
+  // A rectangle drawn on the picture with the mouse becomes the query.
+  const [draft, setDraft] = useState<number[] | null>(null);
+  const start = useRef<[number, number] | null>(null);
+  const at = (e: React.PointerEvent<HTMLDivElement>): [number, number] => {
+    const r = e.currentTarget.getBoundingClientRect();
+    return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))];
+  };
+  const drawn = region != null && !picture.objects.some((o) => same(region, o.bbox));
+  const shown = draft ?? (drawn ? region : null);
   return (
     <aside className="flex w-80 shrink-0 flex-col gap-3 overflow-y-auto border-r border-line p-4">
-      <div className="relative self-center">
+      <div
+        className="relative cursor-crosshair touch-none self-center"
+        onPointerDown={(e) => {
+          if (e.target instanceof HTMLButtonElement) return;
+          start.current = at(e);
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }}
+        onPointerMove={(e) => {
+          if (!start.current) return;
+          const [x, y] = at(e);
+          const [sx, sy] = start.current;
+          setDraft([Math.min(sx, x), Math.min(sy, y), Math.max(sx, x), Math.max(sy, y)]);
+        }}
+        onPointerUp={() => {
+          // A click without a drag draws nothing.
+          if (draft && draft[2] - draft[0] > 0.03 && draft[3] - draft[1] > 0.03) onRegion(draft);
+          start.current = null;
+          setDraft(null);
+        }}
+      >
         <img src={convertFileSrc(picture.preview)} alt={picture.name} draggable={false} className="block max-h-80 max-w-full rounded" />
+        {shown && (
+          <div className="pointer-events-none absolute rounded-sm border-2 border-dashed border-accent bg-accent/20" style={{ left: `${100 * shown[0]}%`, top: `${100 * shown[1]}%`, width: `${100 * (shown[2] - shown[0])}%`, height: `${100 * (shown[3] - shown[1])}%` }} />
+        )}
         {picture.objects.map((o, i) => {
           const b = o.bbox as number[];
           const on = same(region, o.bbox);
@@ -419,7 +597,7 @@ function QueryPanel(props: { picture: QueryPicture; region: number[] | null; onR
         </span>
         <input type="range" min={0} max={1} step={0.05} value={sceneWeight} onChange={(e) => onSceneWeight(Number(e.target.value))} className="accent-accent" aria-label="Balance between the same object and the same kind of scene" />
       </label>
-      <p className="text-soft">Click a box or a name to search for that object alone.</p>
+      <p className="text-soft">Click a box or a name to search for that object alone, or drag a rectangle on the picture to search for that part of it.</p>
     </aside>
   );
 }

@@ -134,8 +134,12 @@ pub struct ParsedQuery {
     pub after: Option<String>,
     pub before: Option<String>,
     pub place: Option<String>,
-    /// "photo", "screenshot", "document" or "drawing".
+    /// "photo", "screenshot", "document" or "graphic" (an API may say "drawing").
     pub kind: Option<String>,
+    /// A kind of picture to leave out.
+    pub not_kind: Option<String>,
+    /// A camera model, as the picture files name it.
+    pub camera: Option<String>,
 }
 
 impl ParsedQuery {

@@ -21,6 +21,9 @@
 //!   smriti-cli eval <id> [gold file]        the gold set: recall@10 and MRR per type
 //!   smriti-cli eval-text <id> [gold file]   the gold set's text queries under each combination of the three lists
 //!   smriti-cli captions <id>                every caption and text in a folder's index
+//!   smriti-cli kinds <id>                   each picture's kind (photo, screenshot, document, graphic) and margin
+//!   smriti-cli facets <id[,id]>             the years, places, cameras and kinds to filter by
+//!   smriti-cli point <image> <phrase>       where Florence-2 sees the phrase in a picture
 //!   smriti-cli bench <id[,id]>              query timings
 //!   smriti-cli bench-vectors <pictures> <vectors per picture> <size>   the exact search alone, on made-up vectors
 //!
@@ -160,6 +163,31 @@ fn main() -> Result<()> {
             for item in ix.gallery(0, 100_000)?.items {
                 let t = ix.asset_text(item.asset_id as i64)?;
                 println!("{}\t{}\t{}\t{}", item.rel_path, t.text_model.unwrap_or_default(), t.caption.unwrap_or_default(), t.ocr_text.unwrap_or_default().replace('\n', " | "));
+            }
+        }
+        Some("kinds") => {
+            let store = store()?;
+            let ix = IndexDb::open(&store.index_dir(&store.folder(arg(1)?)?.id))?;
+            for (path, kind, margin) in ix.kinds()? {
+                println!("{path}\t{}\t{margin:.4}", kind.unwrap_or_else(|| "-".into()));
+            }
+        }
+        Some("facets") => {
+            let store = store()?;
+            let scopes: Vec<smriti_search::Scope> = arg(1)?.split(',').map(|id| Ok(smriti_search::Scope { folder_id: store.folder(id)?.id, index_dir: store.index_dir(&store.folder(id)?.id) })).collect::<Result<_>>()?;
+            let f = smriti_search::Searcher::default().facets(&scopes)?;
+            for (name, values) in [("years", f.years), ("places", f.places), ("cameras", f.cameras), ("kinds", f.kinds)] {
+                println!("{name}: {}", values.iter().map(|v| format!("{} ({})", v.label, v.count)).collect::<Vec<_>>().join(", "));
+            }
+        }
+        Some("point") => {
+            let engine = models::engine(profile, use_gpu)?;
+            let img = search::picture(Path::new(arg(1)?))?;
+            let t = Instant::now();
+            let boxes = engine.ground(smriti_inference::Priority::Search, smriti_inference::prep::florence(&img), arg(2)?)?;
+            println!("{} boxes in {:.0} ms (the first call includes loading the model)", boxes.len(), t.elapsed().as_secs_f64() * 1e3);
+            for b in boxes {
+                println!("  {:.3},{:.3},{:.3},{:.3}", b[0], b[1], b[2], b[3]);
             }
         }
         Some("bench") => search::bench(profile, use_gpu, arg(1)?)?,
