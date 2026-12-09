@@ -278,9 +278,16 @@ licence), YOLOv9/v10/v12/v13 and YOLOE/YOLO-World (GPL or AGPL), Jina embedding 
   searched and fused. The all-local default gets it from a small translation model:
   opus-mt-bn-en (Marian, Apache 2.0, 152 MB as 8-bit ONNX), which Phase 0 part B ran from Rust
   at a median of 36 ms per query on the CPU. It got 14 of 20 short queries right and lost a
-  word in 5, so the Bengali original is always searched beside its English version and a bad
-  translation can only lower a result. Gemma 3 4B translated better (7 of 7 against 5 of 7)
-  at 3 to 5 s per query; IndicTrans2 (MIT, about 260 MB) is the upgrade if the gold set shows
+  word in 5. On the 38-image set (32 queries) the top result was right for 24 Bengali queries,
+  27 with the opus-mt translation and 32 with Gemma's. The Bengali original is still searched
+  beside its English version, but not with equal weight: equal-weight reciprocal rank fusion
+  of the two rankings gave 26, worse than either translation alone, because a Bengali
+  ranking that fails badly pulls a good English one down. The English ranking therefore
+  carries the larger weight (or the two are joined by the higher score for each photo, which
+  did not lose anything); the weight is set on the gold set. The query text is lowercased
+  and its closing punctuation removed before SigLIP 2 sees it, because a final full stop
+  alone moved a target from rank 1 to rank 6. Gemma 3 4B translated better (32 of 32 against
+  27) at 1.2 to 3.1 s per query on DirectML, 3 to 5 s on the CPU; IndicTrans2 (MIT, about 260 MB) is the upgrade if the gold set shows
   the misses matter, at the cost of porting its preprocessing.
 - **BGE-M3** embeds Bengali and English into one space (it has the strongest Bengali retrieval
   evidence found), so a Bengali query can match an English caption. Phase 0 confirmed the
@@ -723,7 +730,8 @@ flowchart TD
   Bengali directly; the keyword list matches Bengali only against Bengali text (OCR, file names,
   place names), which is why the two embedding lists matter more for Bengali queries. When a
   language model has produced an English version of a Bengali query, that version is searched
-  as well and fused in as extra lists (section 3, English and Bengali).
+  as well and fused in as extra lists, with more weight than the Bengali lists (section 3,
+  English and Bengali).
 - **Query parsing is rule-based by default.** It recognises years, months, date ranges, known place names
   from the library's own `place_*` values, and camera names. What it recognises becomes a filter
   chip the user can remove; the rest is the visual query. "beach 2023 cox's bazar" becomes

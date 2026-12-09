@@ -244,7 +244,12 @@ Tasks, part B:
       ONNX export, and test it on the Bengali queries that failed on SigLIP 2 (Phase 0 part A
       found Bengali queries clearly weaker than their English versions). *Result: opus-mt-bn-en
       (Apache 2.0, 152 MB, 8-bit) runs from Rust in 36 ms per query; 14 of 20 queries right, 5
-      with a word lost. Still to do: rank the translated queries on the 38-image set.*
+      with a word lost. Ranked on the 38-image set with 32 queries (`spikes/py/rank_bn.py`):
+      top result right for 24 Bengali queries, 27 with the opus-mt translation, 32 with
+      Gemma's (1.2 to 3.1 s a query on DirectML) and 32 with hand-written English. Joining
+      the Bengali and English rankings by equal-weight reciprocal rank fusion is worse than
+      the translation alone (26); the higher of the two scores is not. A final full stop in
+      the query costs ranks and is stripped.*
 - [x] Look for a dedicated local OCR model that reads Bengali and has a usable licence and ONNX
       export; test one if found. *Result: EasyOCR's Bengali recogniser (Apache 2.0, 215 MB ONNX)
       with the PP-OCRv5 mobile detector read 7 of 10 rendered lines exactly and every word of

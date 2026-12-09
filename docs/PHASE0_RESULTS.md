@@ -614,8 +614,65 @@ first step, so the first step's values are kept.
 because it costs 36 ms and 152 MB and the Bengali original is still searched beside it, so a
 lost word lowers a result rather than removing it. Proper names should pass through
 untranslated. IndicTrans2 is the upgrade if these misses matter in the Phase 2 gold set.
-Still to do: measure on the 38-image set whether the translated queries rank better than the
-Bengali originals.
+The ranking test below was done on 2026-12-09 and changes one part of this verdict: how the
+English version is joined with the Bengali original.
+
+### Do the translated queries find the photo? (38 images, 32 queries, 2026-12-09)
+
+32 queries, each aimed at one known image among the 38 (two of them accept more than one
+image), each written in English and in Bengali (`spikes/py/rank_queries.tsv`; the first seven
+are the queries of the earlier table). The Bengali was translated by opus-mt-bn-en on the CPU
+(median 28 ms a query) and by Gemma 3 4B `q4f16` on DirectML (1.2 to 3.1 s a query, median
+1.9 s; `spikes/py/rank_tr_opus.txt`, `rank_tr_gemma.txt`). `spikes/py/rank_bn.py` embeds
+every form with the SigLIP 2 So400m text encoder and gives the rank of the target image.
+Translations had their final full stop removed (see below).
+
+| Query searched | Top result right | In top 3 | Mean rank of the target |
+|---|---|---|---|
+| English, as written by hand | 32 of 32 | 32 | 1.00 |
+| Bengali | 24 of 32 | 27 | 3.56 |
+| opus-mt translation alone | 27 of 32 | 30 | 1.38 |
+| Gemma translation alone | **32 of 32** | 32 | 1.00 |
+| Bengali and opus-mt, rankings joined by reciprocal rank fusion | 26 of 32 | 27 | 2.12 |
+| Bengali and Gemma, rankings joined by reciprocal rank fusion | 26 of 32 | 28 | 1.88 |
+| Bengali and opus-mt, the higher score for each photo | 27 of 32 | 30 | 1.38 |
+| Bengali and Gemma, the higher score for each photo | 32 of 32 | 32 | 1.00 |
+
+- **A translation helps, and a good one removes the gap.** Gemma's English found every photo
+  the hand-written English found. opus-mt put four of the eight Bengali misses first and
+  moved three more up, and made one right Bengali result worse (the science fiction poster,
+  rank 1 to 3). Four of its five misses are translation errors ("উবু হয়ে বসে হাসছে একজন
+  নারী" became "A woman laughing at me", "অনুপ্রেরণামূলক উক্তি" became "An Insolable Speech",
+  "বিজ্ঞান কল্পকাহিনির পোস্টার" became "Science Conclusion ...", "চকচকে নীল পোশাক" became
+  "a brimming blue suit"); the fifth is a correct translation that came second.
+- **Joining the two rankings with equal weight is worse than the translation alone.** Where
+  Bengali fails it fails badly (ranks 33, 21, 15 of 38), and reciprocal rank fusion gives that
+  bad rank the same weight as the good English one: "ছাদে বসে থাকা একজন নারী" is rank 33 in
+  Bengali, 1 with Gemma's English and 16 after fusion. So the earlier reasoning, that the
+  Bengali original beside the translation means a bad translation "can only lower a result",
+  cuts the other way too: a bad Bengali ranking lowers a good translation.
+- **Taking the higher of the two scores for each photo never did worse than the translation
+  alone** on these queries. In practice it follows the English version, because the scores of
+  English queries are higher (0.19 against 0.07 in the earlier table). It was not shown to do
+  better than the translation alone either: no query here had a wrong translation and a right
+  Bengali ranking that the higher score rescued (the one such case, the science fiction
+  poster with opus-mt, stayed at rank 3).
+- **A final full stop matters.** Gemma's "A woman sitting on a rooftop." ranks its photo 6th;
+  the same words without the full stop rank it 1st. With full stops left in, Gemma alone is
+  31 of 32 and opus-mt's mean rank is 1.81 instead of 1.38. The query text given to SigLIP 2
+  must be lowercased and stripped of closing punctuation, whatever produced it.
+
+Limits of this test: 38 images from one article, most of them generated pictures; both the
+English and the Bengali were written by the same hand while looking at the images, so the
+English row is an upper bound, not a typical user; Bengali as a user would really type it
+(mixed with English words, misspelt, dialect) was not tried. The gold set in Phase 2 repeats
+this on real photos.
+
+Consequences: a Bengali query is searched through its English version, with the Bengali
+ranking given less weight than the English one or joined by score, not by equal-weight
+reciprocal rank fusion; the weight is set on the gold set. opus-mt stays the all-local
+default (27 of 32 against 24 for Bengali alone, at 28 ms), and Gemma or an API is the better
+translator where the user has turned one on (32 of 32, at about 2 s on the card).
 
 ## Bengali text in images
 
