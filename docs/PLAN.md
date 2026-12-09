@@ -341,6 +341,10 @@ Tasks:
       later launches too unless the user left it at another size. The size is saved from a
       separate thread on each move or resize: asking the window for its size inside its own
       event callback deadlocks on Windows.
+- [x] "Powered by KorpusTech" at the bottom of every screen; KorpusTech opens
+      https://korpustech.com in the default browser. The bar belongs to the window's frame
+      (`ui/src/App.tsx`), not to a screen, so every later screen has it; a second window, if
+      one is ever added, must carry it too.
 - [x] Graphics card check at start-up: is a card present, does the runtime carry its GPU
       provider, and the card's name and memory. The result is kept for the session and shown
       in Settings → Processor; **Graphics use** defaults to Auto and follows this check.

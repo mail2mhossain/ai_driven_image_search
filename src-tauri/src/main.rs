@@ -129,6 +129,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         commands::indexing_status,
         commands::gallery_page,
         commands::reveal_in_explorer,
+        commands::open_korpustech,
         commands::hardware_info,
         commands::get_settings,
         commands::set_settings,

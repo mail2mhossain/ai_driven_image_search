@@ -32,6 +32,11 @@ export const commands = {
 	galleryPage: (id: string, offset: number, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<GalleryPage_Serialize>("gallery_page", { id, offset, limit }, options),
 	/** Show a catalogued file in the system file manager. */
 	revealInExplorer: (id: string, relPath: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("reveal_in_explorer", { id, relPath }, options),
+	/**
+	 * Open KorpusTech's website in the default browser. The address is fixed here, so the
+	 * window cannot be made to open anything else.
+	 */
+	openKorpustech: (options?: InvokeOptions) => __TAURI_INVOKE<null>("open_korpustech", undefined, options),
 	hardwareInfo: (options?: InvokeOptions) => __TAURI_INVOKE<HardwareInfo_Serialize>("hardware_info", undefined, options),
 	getSettings: (options?: InvokeOptions) => __TAURI_INVOKE<Settings_Serialize>("get_settings", undefined, options),
 	/** Save the settings the UI owns. The window's place and size are kept by the app itself. */

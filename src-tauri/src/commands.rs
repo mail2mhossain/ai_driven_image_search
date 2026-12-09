@@ -163,6 +163,13 @@ pub fn gallery_page(state: State<AppState>, id: String, offset: u32, limit: u32)
     with_index(&state, &id, |ix| ix.gallery(offset, limit.min(1000)))
 }
 
+/// Open KorpusTech's website in the default browser. The address is fixed here, so the
+/// window cannot be made to open anything else.
+#[tauri::command]
+pub fn open_korpustech() -> Answer<()> {
+    tauri_plugin_opener::open_url("https://korpustech.com", None::<&str>).map_err(text)
+}
+
 /// Show a catalogued file in the system file manager.
 #[tauri::command(async)]
 pub fn reveal_in_explorer(state: State<AppState>, id: String, rel_path: String) -> Answer<()> {

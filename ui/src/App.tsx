@@ -143,6 +143,18 @@ export default function App() {
         )}
         {screen === "settings" && <SettingsScreen settings={settings} onChange={(s) => commands.setSettings(s).then(setSettings)} />}
       </main>
+
+      {/* Required on every screen: it lives in the frame, outside <main>. */}
+      <footer className="border-t border-line bg-panel px-4 py-1.5 text-center text-sm text-soft">
+        Powered by{" "}
+        <button
+          onClick={() => commands.openKorpustech().catch((e) => setProblem(String(e)))}
+          title="Open korpustech.com in the browser"
+          className="font-semibold text-accent hover:underline"
+        >
+          KorpusTech
+        </button>
+      </footer>
     </div>
   );
 }
