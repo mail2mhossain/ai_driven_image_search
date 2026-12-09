@@ -93,6 +93,67 @@ spikes/           Phase 0 experiments
 reports/, research_notes/   the model survey behind the design
 ```
 
+## Running from source
+
+On a Windows PC, from the repository folder in PowerShell.
+
+**Once:**
+
+1. Install [Rust](https://rustup.rs) (stable), [Node.js](https://nodejs.org) (LTS) and the
+   Tauri CLI:
+
+   ```powershell
+   cargo install tauri-cli
+   ```
+
+2. Put Microsoft's DirectML build of ONNX Runtime 1.24 in `third_party/onnxruntime-directml/`:
+   the three files `onnxruntime.dll`, `DirectML.dll` and `onnxruntime_providers_shared.dll`.
+   Without them the app opens, and no model runs.
+3. Install the window's packages:
+
+   ```powershell
+   npm install --prefix ui
+   ```
+
+4. Optional: make the place table, so photos with GPS get a place name. The steps are under
+   "Building the app" below. Without it everything else works.
+
+**Each time:**
+
+```powershell
+cd src-tauri; cargo tauri dev
+```
+
+The first build takes several minutes. The window then opens, and a change to a file under
+`ui/src` shows at once.
+
+**First start.** The model files are not in the repository. The Search screen offers to
+download them (2.6 GB for the standard profile, 1.1 GB for the light one) and checks each
+against its SHA-256. If the files are already on the disk, point the app at their folder
+before starting it, and nothing is downloaded:
+
+```powershell
+$env:SMRITI_MODELS_DIR = "D:\models"; cd src-tauri; cargo tauri dev
+```
+
+Then add a folder of pictures on the Folders screen and let the scan run.
+
+**Other settings, all optional.** Each is an environment variable set the same way:
+
+| Variable | What it does |
+|---|---|
+| `SMRITI_MODELS_DIR` | A folder that already holds the model files |
+| `SMRITI_DATA_DIR` | Where indexes and settings are kept, in place of `%LOCALAPPDATA%\com.korpustech.smriti` |
+| `SMRITI_ORT_DLL` | Full path of `onnxruntime.dll`, if it is not in `third_party/onnxruntime-directml/` |
+| `SMRITI_PLACES` | Full path of the place table `places.tsv` |
+
+**Without the window.** The same engine runs from the command line; with no arguments it
+lists its commands:
+
+```powershell
+cargo run --release -p smriti-cli
+```
+
 ## Building the app
 
 On a Windows PC with Rust (stable), Node.js and the Tauri CLI (`cargo install tauri-cli`):
@@ -106,7 +167,7 @@ On a Windows PC with Rust (stable), Node.js and the Tauri CLI (`cargo install ta
    `third_party/geonames/raw/alt/`. Then `cargo run --release -p smriti-cli -- places
    third_party/geonames/raw third_party/geonames/places.tsv`. The installer carries the table.
 3. `npm install --prefix ui`
-4. From `src-tauri`: `cargo tauri dev` to run it, or `cargo tauri build` for the installer
+4. From `src-tauri`: `cargo tauri build` for the installer
    (`target/release/bundle/nsis/`).
 
 `cargo test --workspace` runs the tests; `cargo test -p smriti export_bindings` rewrites
