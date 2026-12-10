@@ -250,6 +250,11 @@ impl Engine {
     /// Close the sessions of these models and give their memory back. A model that is
     /// asked for again is loaded again. Waits for the work already queued for them.
     pub fn release(&self, kinds: &[Kind]) {
+        // None of them was ever loaded: nothing to close, and no waiting behind a model
+        // that another thread is loading (the text model, when the app has just opened).
+        if !self.shared.status.lock().unwrap().keys().any(|k| kinds.contains(k)) {
+            return;
+        }
         for queue in [&self.pictures, &self.text, &self.describe] {
             let _ = self.ask(queue, Priority::Indexing, |r| Job::Release(kinds.to_vec(), r));
         }

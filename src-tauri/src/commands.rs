@@ -209,7 +209,7 @@ pub fn start_indexing(app: AppHandle, state: State<AppState>, id: String, over_l
         let local = engine.as_ref().filter(|e| settings.describe && settings.engines.describe.is_local() && smriti_pipeline::LocalDescriber::installed(e)).map(|e| smriti_pipeline::LocalDescriber::new(e, smriti_inference::Priority::Indexing));
         let confirmed = state.store.lock().unwrap().cloud_opt_in(&id).unwrap_or(false);
         let mut api_problem = None;
-        crate::log::write(format!("scan of folder {id} started{}", if auto { " (the folder changed)" } else { "" }));
+        crate::log::write(format!("scan of folder {id} started{}", if auto { " (by the app itself)" } else { "" }));
         let api: Option<Capped> = if auto {
             None
         } else if settings.describe && !settings.engines.describe.is_local() && confirmed {

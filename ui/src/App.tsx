@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { commands, type Folder_Serialize as Folder, type Progress_Serialize as Progress, type Settings_Serialize as Settings } from "./bindings";
 import Folders from "./Folders";
-import { active } from "./format";
+import { active, stagePercent } from "./format";
 import Gallery from "./Gallery";
 import Help from "./Help";
 import icon from "./icon.png";
@@ -28,6 +28,9 @@ export default function App() {
   const lastBump = useRef<Record<string, number>>({});
   // Folders that changed on disk while a run was going: scanned again when it ends.
   const changedMeanwhile = useRef<Record<string, boolean>>({});
+  // Folders waiting for the check made when the app opens: one is scanned at a time.
+  const toCheck = useRef<string[]>([]);
+  const checkedAtStart = useRef(false);
   const progressNow = useRef(progress);
   progressNow.current = progress;
   const models = useModels();
@@ -70,6 +73,8 @@ export default function App() {
           if (changedMeanwhile.current[id] && p.state === "done") {
             delete changedMeanwhile.current[id];
             setTimeout(() => scanNow.current(id, false, true), 0);
+          } else {
+            setTimeout(() => checkNext.current(id), 0);
           }
         } else if (now - (lastBump.current[id] ?? 0) > 3000) {
           // While a scan runs, show what it has added so far every few seconds.
@@ -80,12 +85,33 @@ export default function App() {
       commands.startIndexing(id, overLimit, auto, channel).catch((e) => {
         // A scan the app started by itself fails quietly: the user did not ask for it.
         if (!auto) setProblem(String(e));
+        else checkNext.current(id);
       });
     },
     [bump, refreshFolders, models.refresh],
   );
   const scanNow = useRef(scan);
   scanNow.current = scan;
+
+  // Pictures added, changed or deleted while the app was closed (or while watching was
+  // off) are found by a scan. Each folder is checked once, one after another; a folder with
+  // nothing new is done in a moment.
+  const checkNext = useRef((_ended?: string) => {});
+  checkNext.current = (ended) => {
+    // The run that has just ended may still be shown as running here.
+    if (Object.values(progressNow.current).some((p) => p.folder_id !== ended && active(p))) return;
+    const id = toCheck.current.shift();
+    if (id) scanNow.current(id, false, true);
+  };
+  const checkAll = useCallback((list: Folder[]) => {
+    toCheck.current = list.filter((f) => !f.missing).map((f) => f.id);
+    checkNext.current();
+  }, []);
+  useEffect(() => {
+    if (checkedAtStart.current || !folders || !settings) return;
+    checkedAtStart.current = true;
+    if (settings.watch_folders) checkAll(folders);
+  }, [folders, settings, checkAll]);
 
   // The app watches the added folders. When one has changed on disk and the changes have
   // settled, it is scanned again; a scan finds new, moved, changed and deleted pictures.
@@ -160,8 +186,23 @@ export default function App() {
         </nav>
         <div className="flex-1" />
         {running.length > 0 && (
-          <button onClick={() => setScreen("folders")} className="text-soft hover:text-ink">
-            {running.every((p) => p.stage === "space") ? "Building a space in" : "Indexing"} {running.map((p) => folders.find((f) => f.id === p.folder_id)?.display_name).join(", ")}…
+          <button onClick={() => setScreen("folders")} title="Open the Folders screen" className="flex items-center gap-2 text-soft hover:text-ink">
+            <span>
+              {running.every((p) => p.stage === "space") ? "Building a space in" : running.every((p) => p.scanning) ? "Checking" : "Indexing"}{" "}
+              {running.map((p) => folders.find((f) => f.id === p.folder_id)?.display_name).join(", ")}
+              {toCheck.current.length > 0 ? `, ${toCheck.current.length} more to check` : ""}
+            </span>
+            {(() => {
+              const { percent, known } = stagePercent(running[0]);
+              return (
+                <span className="flex items-center gap-2">
+                  <span className="block h-1.5 w-32 overflow-hidden rounded bg-ink/10" role="progressbar" aria-label="Scan progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={known ? Math.round(percent) : undefined}>
+                    <span className={`block h-full bg-accent ${known ? "" : "animate-pulse opacity-50"}`} style={{ width: `${known ? percent : 100}%` }} />
+                  </span>
+                  <span className="w-9 text-right tabular-nums">{known ? `${Math.round(percent)}%` : ""}</span>
+                </span>
+              );
+            })()}
           </button>
         )}
         {folders.length > 0 && screen === "gallery" && (
@@ -221,7 +262,13 @@ export default function App() {
             onScan={scan}
             onProblem={setProblem}
             watching={settings.watch_folders}
-            onWatching={(on) => commands.setSettings({ ...settings, watch_folders: on }).then(setSettings)}
+            onWatching={(on) =>
+              commands.setSettings({ ...settings, watch_folders: on }).then((s) => {
+                setSettings(s);
+                if (on) checkAll(folders);
+                else toCheck.current = [];
+              })
+            }
           />
         )}
         {screen === "help" && <Help section={helpSection} />}

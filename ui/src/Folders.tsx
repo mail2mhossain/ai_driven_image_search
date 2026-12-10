@@ -1,7 +1,7 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState } from "react";
 import { commands, type DescribePlan, type FileError, type FolderStats, type Folder_Serialize as Folder, type HardwareInfo_Serialize as Hardware, type Progress_Serialize as Progress } from "./bindings";
-import { active, bytes, count, skippedLabel, when } from "./format";
+import { active, bytes, count, skippedLabel, stagePercent, when } from "./format";
 import IndexesPlace from "./IndexesPlace";
 
 type Props = {
@@ -55,7 +55,7 @@ export default function Folders(props: Props) {
           <span>
             <span className="font-semibold">Keep the indexes up to date</span>
             <span className="block text-soft">
-              While Smriti is open it watches these folders, and scans one again a few seconds after pictures in it are added, changed, moved or deleted. Such a scan uses the models on this PC only; pictures go to
+              Each time Smriti opens it checks these folders for pictures added, changed or deleted while it was closed. While it is open it watches them, and scans one again a few seconds after pictures in it are added, changed, moved or deleted. Such a scan uses the models on this PC only; pictures go to
               an API only in a scan started here. Off: a folder is scanned when Scan again is pressed.
             </span>
           </span>
@@ -99,8 +99,7 @@ function FolderCard({ folder, hardware, selected, progress, versions, onChanged,
   };
 
   const button = "rounded-md border border-line px-3 py-1.5 hover:bg-ink/5 disabled:opacity-40";
-  const [stageDone, stageTotal] = !p ? [0, 0] : p.stage === "vectors" ? [p.vectors_done, p.vectors_total] : p.stage === "objects" ? [p.objects_done, p.objects_total] : p.stage === "text" ? [p.text_done, p.text_total] : p.stage === "space" ? [p.space_done, p.space_total] : [p.done, p.found];
-  const percent = stageTotal > 0 ? Math.min(100, (100 * stageDone) / stageTotal) : 0;
+  const percent = p ? stagePercent(p).percent : 0;
   const stageText = (q: Progress) =>
     q.stage === "vectors"
       ? `Preparing pictures for search by text: ${count(q.vectors_done)} of ${count(q.vectors_total)}. Search already covers the ones done.`

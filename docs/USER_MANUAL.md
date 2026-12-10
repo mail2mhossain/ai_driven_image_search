@@ -60,7 +60,11 @@ A folder of 50,000 pictures takes hours to scan fully on a PC with a graphics ca
 
 With **Keep the indexes up to date** switched on, Smriti watches the folders while it is open. A few seconds after pictures are added, changed, moved or deleted, it scans that folder again. These scans use the models on this PC only.
 
-Changes made while Smriti was closed are found by the next **Scan now**.
+Each time Smriti opens, it also checks every folder once, one after another, for pictures added, changed, moved or deleted while it was closed. A folder with nothing new is done in a moment; new pictures are indexed straight away. The same check runs when the setting is switched on.
+
+While any scan runs, the top of the window shows the folder's name and a progress bar, on every screen. The bar shows the step the scan is in, so it fills more than once in a long scan. A click on it opens the Folders screen, which has the details.
+
+With the setting switched off, nothing is checked by itself: changes are found when **Scan again** is pressed.
 
 ### A folder that is not there
 
