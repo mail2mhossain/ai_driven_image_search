@@ -72,6 +72,7 @@ pub fn spaces(state: State<AppState>, id: String) -> Answer<Vec<SpaceStatus>> {
 /// `over_limit`: the user saw that this costs more than the spending limit and agreed.
 #[tauri::command(async)]
 pub fn build_space(app: AppHandle, state: State<AppState>, id: String, space: String, over_limit: bool, on_progress: Channel<Progress>) -> Answer<()> {
+    crate::index_commands::not_moving(&state)?;
     if is_running(&state, &id) {
         return Err("This folder is being scanned or a space is being built in it. Wait for that to finish, or stop it.".into());
     }
@@ -131,6 +132,7 @@ pub fn build_space(app: AppHandle, state: State<AppState>, id: String, space: St
 /// the pictures when the space was built.
 #[tauri::command(async)]
 pub fn delete_space(state: State<AppState>, id: String, space: String) -> Answer<()> {
+    crate::index_commands::not_moving(&state)?;
     if is_running(&state, &id) {
         return Err("This folder is being scanned or a space is being built in it. Stop that first.".into());
     }

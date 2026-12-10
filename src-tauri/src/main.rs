@@ -4,6 +4,7 @@
 
 mod commands;
 mod engine_commands;
+mod index_commands;
 mod log;
 mod search_commands;
 mod space_commands;
@@ -32,6 +33,9 @@ pub struct AppState {
     /// One read connection per folder, opened on first use and closed before its index is deleted.
     pub indexes: Mutex<HashMap<String, IndexDb>>,
     pub runs: Mutex<HashMap<String, Run>>,
+    /// True while the indexes are being moved to another folder: none is opened meanwhile.
+    pub moving: std::sync::atomic::AtomicBool,
+    pub move_cancel: std::sync::atomic::AtomicBool,
     pub hardware: OnceLock<HardwareInfo>,
     /// Folder holding the ONNX Runtime library in an installed build.
     pub resource_dir: Option<PathBuf>,
@@ -232,6 +236,10 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         commands::open_log_folder,
         commands::licence_texts,
         commands::models_folder,
+        index_commands::indexes_folder,
+        index_commands::plan_indexes_move,
+        index_commands::move_indexes,
+        index_commands::cancel_indexes_move,
         commands::hardware_info,
         commands::get_settings,
         commands::set_settings,
@@ -283,6 +291,7 @@ fn main() {
             // The webview may load thumbnails and the pictures of added folders, nothing else.
             let scope = app.asset_protocol_scope();
             scope.allow_directory(data_dir.join("indexes"), true)?;
+            let _ = scope.allow_directory(store.indexes_root(), true);
             std::fs::create_dir_all(data_dir.join("cache"))?;
             scope.allow_directory(data_dir.join("cache"), false)?;
             for folder in store.folders()? {
@@ -294,6 +303,8 @@ fn main() {
                 store: Mutex::new(store),
                 indexes: Mutex::new(HashMap::new()),
                 runs: Mutex::new(HashMap::new()),
+                moving: Default::default(),
+                move_cancel: Default::default(),
                 hardware: OnceLock::new(),
                 resource_dir: app.path().resource_dir().ok(),
                 window_changed,

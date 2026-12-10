@@ -24,6 +24,7 @@ pub(crate) fn is_running(state: &AppState, id: &str) -> bool {
 
 /// Run `f` on the folder's read connection, opening it on first use.
 pub(crate) fn with_index<T>(state: &AppState, id: &str, f: impl FnOnce(&IndexDb) -> anyhow::Result<T>) -> Answer<T> {
+    crate::index_commands::not_moving(state)?;
     let mut indexes = state.indexes.lock().unwrap();
     if !indexes.contains_key(id) {
         let dir = {
@@ -45,6 +46,7 @@ pub fn list_folders(state: State<AppState>) -> Answer<Vec<Folder>> {
 /// or contains one.
 #[tauri::command(async)]
 pub fn add_folder(app: AppHandle, state: State<AppState>, path: String) -> Answer<Folder> {
+    crate::index_commands::not_moving(&state)?;
     let folder = state.store.lock().unwrap().add_folder(Path::new(&path)).map_err(text)?;
     app.asset_protocol_scope().allow_directory(&folder.path, true).map_err(text)?;
     Ok(folder)
@@ -56,6 +58,7 @@ pub fn remove_folder(state: State<AppState>, id: String) -> Answer<()> {
     if is_running(&state, &id) {
         return Err("This folder is being scanned. Cancel the scan first.".into());
     }
+    crate::index_commands::not_moving(&state)?;
     // Close the read connections and the mapped vector files first: Windows will not delete
     // a file that is open.
     state.indexes.lock().unwrap().remove(&id);
@@ -177,6 +180,7 @@ pub fn start_indexing(app: AppHandle, state: State<AppState>, id: String, over_l
     if is_running(&state, &id) {
         return Err("This folder is already being scanned.".into());
     }
+    crate::index_commands::not_moving(&state)?;
     let (folder, index_dir) = {
         let store = state.store.lock().unwrap();
         (store.folder(&id).map_err(text)?, store.index_dir(&id))
@@ -350,6 +354,8 @@ pub fn set_settings(state: State<AppState>, settings: Settings) -> Answer<Settin
     let before = store.settings();
     let mut merged = Settings { window: before.window, ..settings }.in_range(state.hardware().cpu_threads);
     smriti_providers::registry::sanitize(&mut merged.engines);
+    // Where the indexes are changes only by moving them.
+    merged.indexes_folder = before.indexes_folder.clone();
     merged.models_folder = merged.models_folder.map(|f| f.trim().to_owned()).filter(|f| !f.is_empty());
     let moved = before.models_folder != merged.models_folder;
     if moved {

@@ -582,6 +582,32 @@ pub struct ModelFileStatus {
     pub installed: bool,
 }
 
+/// Where the indexes are kept.
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+pub struct IndexesFolder {
+    pub path: String,
+    /// True when a folder was chosen; false for the app's own.
+    pub chosen: bool,
+    pub default_path: String,
+    /// The size of every index together.
+    pub bytes: f64,
+}
+
+/// What moving the indexes to a folder would mean, worked out before anything is moved.
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+pub struct IndexesMove {
+    /// The folder the indexes would be in.
+    pub target: String,
+    /// "fixed", "removable", "network" or "unknown".
+    pub drive: String,
+    pub same_drive: bool,
+    pub needed_bytes: f64,
+    /// Free space on the target's drive, when it can be read.
+    pub free_bytes: Option<f64>,
+    /// Why the move is refused. None: it can go ahead.
+    pub problem: Option<String>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, Type)]
 pub struct DownloadProgress {
     pub state: RunState,
@@ -670,11 +696,14 @@ pub struct Settings {
     /// The folder the model files are kept in and downloaded to. None: the `models` folder
     /// in the app's own data folder.
     pub models_folder: Option<String>,
+    /// The folder every index is kept in. None: the `indexes` folder in the app's own data
+    /// folder. Changed only by moving the indexes, never by saving the settings.
+    pub indexes_folder: Option<String>,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { graphics_use: GraphicsUse::Auto, selected_folder: None, window: None, profile: None, max_objects: MAX_OBJECTS as u32, engines: Engines::default(), spending_limit_usd: 5.0, cpu_threads: 0, send_query_text: false, store_gps: true, describe: true, spaces: ActiveSpaces::default(), watch_folders: true, models_folder: None }
+        Settings { graphics_use: GraphicsUse::Auto, selected_folder: None, window: None, profile: None, max_objects: MAX_OBJECTS as u32, engines: Engines::default(), spending_limit_usd: 5.0, cpu_threads: 0, send_query_text: false, store_gps: true, describe: true, spaces: ActiveSpaces::default(), watch_folders: true, models_folder: None, indexes_folder: None }
     }
 }
 

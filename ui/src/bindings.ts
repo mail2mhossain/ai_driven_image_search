@@ -62,6 +62,21 @@ export const commands = {
 	 * "own" for the app's own folder. Last, where that own folder is.
 	 */
 	modelsFolder: (options?: InvokeOptions) => __TAURI_INVOKE<[string, string, string]>("models_folder", undefined, options),
+	/** Where the indexes are, and how large they are together. */
+	indexesFolder: (options?: InvokeOptions) => __TAURI_INVOKE<IndexesFolder>("indexes_folder", undefined, options),
+	/**
+	 * What moving the indexes into `folder` (None: back to the app's own folder) would mean.
+	 * Nothing is moved.
+	 */
+	planIndexesMove: (folder: string | null, options?: InvokeOptions) => __TAURI_INVOKE<IndexesMove_Serialize>("plan_indexes_move", { folder }, options),
+	/**
+	 * Move every index into `folder` (None: back to the app's own folder) and keep them there
+	 * from now on. Reports bytes moved and their total. The old copies are deleted only when the
+	 * new place is in use; a failure or a cancel leaves the indexes where they were.
+	 */
+	moveIndexes: (folder: string | null, onProgress: Channel<[number | null, number | null]>, options?: InvokeOptions) => __TAURI_INVOKE<string>("move_indexes", { folder, onProgress }, options),
+	/** Stop a move that is under way. The indexes stay where they were. */
+	cancelIndexesMove: (options?: InvokeOptions) => __TAURI_INVOKE<void>("cancel_indexes_move", undefined, options),
 	hardwareInfo: (options?: InvokeOptions) => __TAURI_INVOKE<HardwareInfo_Serialize>("hardware_info", undefined, options),
 	getSettings: (options?: InvokeOptions) => __TAURI_INVOKE<Settings_Serialize>("get_settings", undefined, options),
 	/** Save the settings the UI owns. The window's place and size are kept by the app itself. */
@@ -635,6 +650,47 @@ export type ImageQuery_Serialize = {
 	scene_weight: number | null,
 };
 
+/**  Where the indexes are kept. */
+export type IndexesFolder = {
+	path: string,
+	/**  True when a folder was chosen; false for the app's own. */
+	chosen: boolean,
+	default_path: string,
+	/**  The size of every index together. */
+	bytes: number | null,
+};
+
+/**  What moving the indexes to a folder would mean, worked out before anything is moved. */
+export type IndexesMove = IndexesMove_Serialize | IndexesMove_Deserialize;
+
+/**  What moving the indexes to a folder would mean, worked out before anything is moved. */
+export type IndexesMove_Deserialize = {
+	/**  The folder the indexes would be in. */
+	target: string,
+	/**  "fixed", "removable", "network" or "unknown". */
+	drive: string,
+	same_drive: boolean,
+	needed_bytes: number | null,
+	/**  Free space on the target's drive, when it can be read. */
+	free_bytes?: number | null,
+	/**  Why the move is refused. None: it can go ahead. */
+	problem?: string | null,
+};
+
+/**  What moving the indexes to a folder would mean, worked out before anything is moved. */
+export type IndexesMove_Serialize = {
+	/**  The folder the indexes would be in. */
+	target: string,
+	/**  "fixed", "removable", "network" or "unknown". */
+	drive: string,
+	same_drive: boolean,
+	needed_bytes: number | null,
+	/**  Free space on the target's drive, when it can be read. */
+	free_bytes: number | null,
+	/**  Why the move is refused. None: it can go ahead. */
+	problem: string | null,
+};
+
 /**  The reply to the Test button: the shipped sample picture, described by the API. */
 export type KeyTest = {
 	model: string,
@@ -955,6 +1011,11 @@ export type Settings_Deserialize = {
 	 *  in the app's own data folder.
 	 */
 	models_folder?: string | null,
+	/**
+	 *  The folder every index is kept in. None: the `indexes` folder in the app's own data
+	 *  folder. Changed only by moving the indexes, never by saving the settings.
+	 */
+	indexes_folder?: string | null,
 };
 
 export type Settings_Serialize = {
@@ -987,6 +1048,11 @@ export type Settings_Serialize = {
 	 *  in the app's own data folder.
 	 */
 	models_folder: string | null,
+	/**
+	 *  The folder every index is kept in. None: the `indexes` folder in the app's own data
+	 *  folder. Changed only by moving the indexes, never by saving the settings.
+	 */
+	indexes_folder: string | null,
 };
 
 export type SkippedCount = {

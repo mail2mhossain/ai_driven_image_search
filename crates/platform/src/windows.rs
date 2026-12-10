@@ -54,6 +54,37 @@ pub fn decode_with_system_codec(path: &Path) -> std::result::Result<Pixels, Code
     })
 }
 
+fn wide(text: &std::ffi::OsStr) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    text.encode_wide().chain(Some(0)).collect()
+}
+
+pub fn drive_kind(path: &Path) -> super::DriveKind {
+    use super::DriveKind;
+    use std::path::{Component, Prefix};
+    use windows::Win32::Storage::FileSystem::GetDriveTypeW;
+    let Some(Component::Prefix(prefix)) = path.components().next() else { return DriveKind::Unknown };
+    let letter = match prefix.kind() {
+        Prefix::UNC(..) | Prefix::VerbatimUNC(..) => return DriveKind::Network,
+        Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => letter,
+        _ => return DriveKind::Unknown,
+    };
+    let root = wide(std::ffi::OsStr::new(&format!("{}:\\", letter as char)));
+    // 2: removable, 3: fixed, 4: remote.
+    match unsafe { GetDriveTypeW(windows::core::PCWSTR(root.as_ptr())) } {
+        2 => DriveKind::Removable,
+        3 => DriveKind::Fixed,
+        4 => DriveKind::Network,
+        _ => DriveKind::Unknown,
+    }
+}
+
+pub fn free_bytes(dir: &Path) -> Option<u64> {
+    use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let (name, mut free) = (wide(dir.as_os_str()), 0u64);
+    unsafe { GetDiskFreeSpaceExW(windows::core::PCWSTR(name.as_ptr()), Some(&mut free), None, None) }.ok().map(|()| free)
+}
+
 pub fn memory_mb() -> u32 {
     use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     let mut status = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };

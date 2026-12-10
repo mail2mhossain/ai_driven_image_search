@@ -18,6 +18,14 @@ pub fn decode_with_system_codec(_path: &Path) -> std::result::Result<Pixels, Cod
     Err(CodecError::Missing("the system codec route is not written for this platform yet".into()))
 }
 
+pub fn drive_kind(_path: &Path) -> super::DriveKind {
+    super::DriveKind::Unknown
+}
+
+pub fn free_bytes(_dir: &Path) -> Option<u64> {
+    None
+}
+
 pub fn memory_mb() -> u32 {
     0
 }

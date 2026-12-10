@@ -4044,7 +4044,7 @@ checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
 name = "smriti"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "image",
@@ -4069,7 +4069,7 @@ dependencies = [
 
 [[package]]
 name = "smriti-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "image",
@@ -4086,7 +4086,7 @@ dependencies = [
 
 [[package]]
 name = "smriti-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "image",
  "serde",
@@ -4095,7 +4095,7 @@ dependencies = [
 
 [[package]]
 name = "smriti-inference"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
@@ -4115,7 +4115,7 @@ dependencies = [
 
 [[package]]
 name = "smriti-pipeline"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "blake3",
@@ -4133,7 +4133,7 @@ dependencies = [
 
 [[package]]
 name = "smriti-platform"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "smriti-core",
@@ -4142,7 +4142,7 @@ dependencies = [
 
 [[package]]
 name = "smriti-providers"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.22.1",
  "image",
@@ -4154,7 +4154,7 @@ dependencies = [
 
 [[package]]
 name = "smriti-search"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "image",
@@ -4167,7 +4167,7 @@ dependencies = [
 
 [[package]]
 name = "smriti-store"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "blake3",

@@ -59,6 +59,25 @@ pub fn graphics_cards() -> Vec<GraphicsCard> {
     imp::graphics_cards()
 }
 
+/// What kind of drive a path is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DriveKind {
+    Fixed,
+    Removable,
+    Network,
+    Unknown,
+}
+
+/// The kind of drive `path` is on. The path need not exist.
+pub fn drive_kind(path: &Path) -> DriveKind {
+    imp::drive_kind(path)
+}
+
+/// Free space, in bytes, on the drive of an existing directory.
+pub fn free_bytes(dir: &Path) -> Option<u64> {
+    imp::free_bytes(dir)
+}
+
 /// The PC's memory in megabytes. 0: not known.
 pub fn memory_mb() -> u32 {
     imp::memory_mb()

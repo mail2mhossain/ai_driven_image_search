@@ -66,6 +66,18 @@ Changes made while Smriti was closed are found by the next **Scan now**.
 
 When a folder is on a drive that is unplugged, its card says **This folder is not there right now**. Its index is kept. Reconnect the drive, or use **Relocate…** if the folder has moved.
 
+### Where the indexes are kept
+
+The indexes are not stored in the folders of pictures. They are kept together in one folder of Smriti's own, on the drive Windows is on. They take about 5 to 6 GB for 50,000 pictures.
+
+At the bottom of the Folders screen, **Where the indexes are kept** shows that folder and the size of all indexes together.
+
+- **Change…** chooses another folder, for example on a larger drive. Smriti makes a folder named `Smriti indexes` inside it and moves every index there. The screen first shows how much there is to move and how much space is free.
+- **Use the default folder** moves them back to Smriti's own folder.
+- Search and scans wait while the indexes are moved. If the move fails or is cancelled, the indexes stay where they were.
+- A network drive is refused: an index there is slow and can be damaged. A removable drive is allowed, but while it is not connected the folders cannot be searched or scanned.
+- The indexes cannot be moved while a folder is being scanned.
+
 ## Searching by text
 
 Choose **By text** on the Search screen, type a description and press **Search**.
@@ -198,6 +210,8 @@ What is sent, when an API is chosen:
 
 **The models are on the PC, and Smriti still asks to download them.** They are in another folder than the one Smriti looks in. Open **Settings**, **Models**, and under **Models folder** press **Change…** and choose the folder that holds them.
 
+**The drive Windows is on is filling up.** The indexes are the part that grows. On the Folders screen, under **Where the indexes are kept**, press **Change…** and choose a folder on a larger drive.
+
 **The first search is slow.** The models are loaded at the first search after the app starts. Later searches are faster.
 
 **A picture that is in the folder is not found.** Look at the notes above the results and at the folder's card: the scan may not have reached it yet. Press **Scan now**. A picture added while Smriti was closed is found by the next scan.
@@ -219,6 +233,8 @@ What is sent, when an API is chosen:
 ## Removing Smriti
 
 Uninstall it from Windows Settings, Apps. The uninstaller offers **Delete the application data**. Ticked, it removes the models, every index and the saved API keys. Unticked, they are kept for a later installation. The pictures are never touched.
+
+Indexes that were moved to a chosen folder are not in the application data, so the uninstaller leaves them. Move them back with **Use the default folder** before uninstalling, or delete the `Smriti indexes` folder by hand afterwards.
 
 ## Keys
 

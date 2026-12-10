@@ -54,16 +54,42 @@ impl<E: Into<anyhow::Error>> From<E> for AddError {
 pub struct AppStore {
     db: Connection,
     data_dir: PathBuf,
+    /// The directory holding one index directory per folder: `<data>/indexes`, or the one
+    /// chosen in the settings.
+    indexes_root: PathBuf,
 }
 
 impl AppStore {
     pub fn open(data_dir: &Path) -> Result<AppStore> {
-        std::fs::create_dir_all(data_dir.join("indexes")).with_context(|| format!("create {}", data_dir.display()))?;
+        std::fs::create_dir_all(data_dir).with_context(|| format!("create {}", data_dir.display()))?;
         let mut db = Connection::open(data_dir.join("app.db"))?;
         db.pragma_update(None, "journal_mode", "WAL")?;
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         crate::migrate(&mut db, MIGRATIONS)?;
-        Ok(AppStore { db, data_dir: data_dir.to_path_buf() })
+        let mut store = AppStore { db, data_dir: data_dir.to_path_buf(), indexes_root: data_dir.join("indexes") };
+        if let Some(chosen) = store.settings().indexes_folder {
+            store.indexes_root = PathBuf::from(chosen);
+        }
+        // A chosen place on a drive that is not connected is not an error here: the folders
+        // say so when they are opened.
+        let _ = std::fs::create_dir_all(&store.indexes_root);
+        Ok(store)
+    }
+
+    /// The directory the index directories are in.
+    pub fn indexes_root(&self) -> &Path {
+        &self.indexes_root
+    }
+
+    /// The directory the index directories are in when none is chosen.
+    pub fn default_indexes_root(&self) -> PathBuf {
+        self.data_dir.join("indexes")
+    }
+
+    /// Use another directory for the indexes from now on. The caller has moved them there
+    /// and saved the setting.
+    pub fn set_indexes_root(&mut self, root: PathBuf) {
+        self.indexes_root = root;
     }
 
     pub fn data_dir(&self) -> &Path {
@@ -71,7 +97,7 @@ impl AppStore {
     }
 
     pub fn index_dir(&self, folder_id: &str) -> PathBuf {
-        crate::index_dir(&self.data_dir, folder_id)
+        self.indexes_root.join(folder_id)
     }
 
     /// All folders, oldest first, with `missing` refreshed from the disk.

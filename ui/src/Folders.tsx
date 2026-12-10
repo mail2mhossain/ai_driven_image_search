@@ -2,6 +2,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState } from "react";
 import { commands, type DescribePlan, type FileError, type FolderStats, type Folder_Serialize as Folder, type HardwareInfo_Serialize as Hardware, type Progress_Serialize as Progress } from "./bindings";
 import { active, bytes, count, skippedLabel, when } from "./format";
+import IndexesPlace from "./IndexesPlace";
 
 type Props = {
   folders: Folder[];
@@ -63,6 +64,11 @@ export default function Folders(props: Props) {
         {folders.map((f) => (
           <FolderCard key={f.id} folder={f} hardware={hardware} {...props} />
         ))}
+        <IndexesPlace
+          refresh={`${folders.map((f) => f.id).join()} ${Object.values(props.versions).join()}`}
+          scanning={folders.some((f) => active(props.progress[f.id]))}
+          onMoved={onChanged}
+        />
       </div>
     </div>
   );

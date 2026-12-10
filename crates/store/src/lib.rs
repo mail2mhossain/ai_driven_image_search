@@ -2,18 +2,15 @@
 //! folder holding `index.db` and the thumbnails.
 mod app;
 mod index;
+mod relocate;
 mod vectors;
 
 pub use app::{AddError, AppStore};
+pub use relocate::{dir_bytes, move_indexes};
 pub use index::{Added, AssetInfo, AssetText, EventRow, FolderFacets, NewEvent, IndexDb, ItemInfo, PlaceRow, KeywordHit, KnownFile, NewAsset, NewObject, MissingItem, Pending, SpaceRow, TextRecord, WriterLock, f16_bytes};
 pub use vectors::{Hit, VecReader, VecWriter, VectorIndex, create_empty, current_cache, ensure_cache};
 
 use std::path::{Path, PathBuf};
-
-/// `<data>/indexes/<folder-id>`.
-pub fn index_dir(data_dir: &Path, folder_id: &str) -> PathBuf {
-    data_dir.join("indexes").join(folder_id)
-}
 
 /// `<index>/thumbs/<hash[0..2]>/<hash>.jpg`.
 pub fn thumb_path(index_dir: &Path, file_hash: &str) -> PathBuf {

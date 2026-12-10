@@ -111,6 +111,7 @@ pub fn cancel_download(state: State<AppState>) {
 }
 
 fn scopes(state: &AppState, folder_ids: &[String]) -> Answer<Vec<Scope>> {
+    crate::index_commands::not_moving(state)?;
     let store = state.store.lock().unwrap();
     folder_ids.iter().map(|id| Ok(Scope { folder_id: store.folder(id).map_err(text)?.id, index_dir: store.index_dir(id) })).collect()
 }
