@@ -129,6 +129,7 @@ pub fn self_test(profile: Profile, use_gpu: bool, write: Option<&Path>) -> Resul
                     Kind::Describer => drop(engine.describe(Priority::Search, prep::test_picture(768), false)?),
                     Kind::Reader => drop(engine.read_text(Priority::Search, std::sync::Arc::new(image::RgbImage::from_raw(512, 512, prep::test_picture(512)).context("test picture")?))?),
                     Kind::CapText => drop(engine.embed_caption(Priority::Search, "a dog running on a beach")?),
+                    Kind::Translator => drop(engine.translate("সৈকতে একটি কুকুর দৌড়াচ্ছে")?),
                 }
             }
             Ok(t.elapsed().as_secs_f64() * 1e3 / n as f64)

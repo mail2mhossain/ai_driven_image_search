@@ -49,7 +49,7 @@ The full design is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | 3 | Engine per role in Settings, API keys, the Anthropic, Gemini and OpenAI clients, usage ledger | Built and tested against stored replies; no call to a real API has been made yet |
 | 4 | Descriptions, text in pictures (English and Bengali), keyword search, three-list text search | Built and tested with the local models on the test sets; the API describers and a real photo folder are untested |
 | 5a | Dates, places, cameras and kinds read out of the query (English and Bengali), filters, picture kinds, pointing at a phrase, region select | Built and tested with the local models on the test sets; picture kinds are checked on 64 pictures only |
-| 5b | Query rewriting by a language model, compound queries, events, reranking | Not started |
+| 5b | A Bengali query also searched in English, events, and (with an API) query rewriting, compound queries and reranking | Built. The English version and events are tested with the local models; everything that needs an API is tested against recorded answers only |
 | 6 to 9 | Later phases, packaging | Not started |
 
 - [docs/PLAN.md](docs/PLAN.md): the phase-by-phase plan.
@@ -128,7 +128,7 @@ The first build takes several minutes. The window then opens, and a change to a 
 `ui/src` shows at once.
 
 **First start.** The model files are not in the repository. The Search screen offers to
-download them (2.6 GB for the standard profile, 1.1 GB for the light one) and checks each
+download them (4.9 GB for the standard profile, 3.1 GB for the light one) and checks each
 against its SHA-256. A run from source uses the repository's own `models` folder when it is there. If the files are somewhere else on the disk, point the app at their folder
 before starting it, and nothing is downloaded:
 
@@ -175,7 +175,7 @@ On a Windows PC with Rust (stable), Node.js and the Tauri CLI (`cargo install ta
 a folder without the window; run it with no arguments for its commands. Both keep their data
 in `%LOCALAPPDATA%\com.korpustech.smriti`, or in `SMRITI_DATA_DIR` when that is set.
 
-The model files (2.6 GB for the standard profile, 1.1 GB for the light one) are not in the repository or the
+The model files (4.9 GB for the standard profile, 3.1 GB for the light one) are not in the repository or the
 installer: the app downloads the ones listed in `models.toml` on first use and checks each
 against its SHA-256. `SMRITI_MODELS_DIR` points the app and the CLI at a folder that already
 holds them. `smriti-cli eval <folder id>` runs the gold set in `eval/gold.tsv`.

@@ -72,6 +72,20 @@ CREATE INDEX items_inst ON items(id) WHERE inst_vec IS NOT NULL;
 ", "
 -- A result lists the other files holding nearly the same picture: found by this index.
 CREATE INDEX assets_canonical ON assets(canonical_asset_id) WHERE canonical_asset_id IS NOT NULL;
+", "
+-- Phase 5. An event's id is the asset id of its first picture, so regrouping after a few
+-- new pictures leaves the ids of the other events as they were.
+CREATE TABLE events (
+  id INTEGER PRIMARY KEY,
+  start_at INTEGER NOT NULL, end_at INTEGER NOT NULL, count INTEGER NOT NULL,
+  title TEXT NOT NULL, place TEXT, summary TEXT NOT NULL,
+  summary_model TEXT,                      -- NULL: made without a language model
+  cover_asset INTEGER
+);
+ALTER TABLE assets ADD COLUMN event_id INTEGER;
+CREATE INDEX assets_event ON assets(event_id) WHERE event_id IS NOT NULL;
+CREATE VIRTUAL TABLE events_fts USING fts5(title, summary, place,
+    tokenize=\"unicode61 categories 'L* N* Co Mn Mc'\");
 "];
 
 /// Held by the one process that writes an index. A second writer is refused.
@@ -180,6 +194,33 @@ pub struct AssetInfo {
     pub place: Option<String>,
     /// Other files with the same or nearly the same picture.
     pub also: Vec<String>,
+    pub event_id: Option<i64>,
+}
+
+/// An event about to be recorded.
+pub struct NewEvent {
+    /// Its pictures in the order they were taken; the first one's id is the event's.
+    pub assets: Vec<i64>,
+    pub start_at: i64,
+    pub end_at: i64,
+    pub title: String,
+    pub place: Option<String>,
+    pub summary: String,
+    /// Every name of the place, for the keyword index.
+    pub place_names: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct EventRow {
+    pub id: i64,
+    pub start_at: i64,
+    pub end_at: i64,
+    pub count: u32,
+    pub title: String,
+    pub place: Option<String>,
+    pub summary: String,
+    /// Path of the cover picture's thumbnail.
+    pub cover: String,
 }
 
 /// One place of a folder: its three names, the line of names the keyword index holds for
@@ -201,6 +242,8 @@ pub struct FolderFacets {
     pub cameras: Vec<(String, u32)>,
     pub kinds: Vec<(String, u32)>,
 }
+
+const EVENT_COLUMNS: &str = "SELECT e.id, e.start_at, e.end_at, e.count, e.title, e.place, e.summary, (SELECT file_hash FROM assets WHERE id = e.cover_asset) FROM events e";
 
 /// Pictures a search may return: their file is still there.
 const PRESENT: &str = "a.id IN (SELECT asset_id FROM files WHERE missing = 0)";
@@ -534,6 +577,10 @@ impl IndexDb {
         if let Some(k) = &f.not_kind {
             bind("(a.kind IS NULL OR a.kind <> ?)", k.clone().into());
         }
+        if let Some(e) = &f.event {
+            // "<folder>:<event>"; whoever calls has checked the folder.
+            bind("a.event_id = ?", e.rsplit(':').next().and_then(|id| id.parse::<i64>().ok()).unwrap_or(-1).into());
+        }
         if wheres.is_empty() {
             // Dates that could not be read limit nothing.
             return Ok(None);
@@ -616,12 +663,12 @@ impl IndexDb {
         let row = self
             .db
             .query_row(
-                "SELECT a.file_hash, a.width, a.height, a.taken_at, a.place_city, a.place_country FROM assets a WHERE a.id = ?1 AND a.width IS NOT NULL",
+                "SELECT a.file_hash, a.width, a.height, a.taken_at, a.place_city, a.place_country, a.event_id FROM assets a WHERE a.id = ?1 AND a.width IS NOT NULL",
                 [asset_id],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?, r.get::<_, u32>(2)?, r.get::<_, Option<i64>>(3)?, r.get::<_, Option<String>>(4)?, r.get::<_, Option<String>>(5)?)),
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?, r.get::<_, u32>(2)?, r.get::<_, Option<i64>>(3)?, r.get::<_, Option<String>>(4)?, r.get::<_, Option<String>>(5)?, r.get::<_, Option<i64>>(6)?)),
             )
             .optional()?;
-        let Some((hash, width, height, taken_at, city, country)) = row else { return Ok(None) };
+        let Some((hash, width, height, taken_at, city, country, event_id)) = row else { return Ok(None) };
         let mut q = self.db.prepare(
             "SELECT rel_path FROM (
                SELECT f.rel_path, 0 AS other FROM files f WHERE f.missing = 0 AND f.asset_id = ?1
@@ -645,7 +692,97 @@ impl IndexDb {
                 (c, k) => c.or(k),
             },
             also: paths,
+            event_id,
         }))
+    }
+
+    /// Every picture with a date and a file that is still there, in the order they were
+    /// taken: what events are made of.
+    pub fn dated(&self) -> Result<Vec<smriti_core::events::Dated>> {
+        let mut q = self.db.prepare(&format!(
+            "SELECT a.id, a.taken_at, a.gps_lat, a.gps_lon, COALESCE(a.place_city, ''), COALESCE(a.place_country, '') FROM assets a
+             WHERE a.taken_at IS NOT NULL AND a.width IS NOT NULL AND a.canonical_asset_id IS NULL AND {PRESENT} ORDER BY a.taken_at, a.id"
+        ))?;
+        let rows = q.query_map([], |r| {
+            let (lat, lon): (Option<f64>, Option<f64>) = (r.get(2)?, r.get(3)?);
+            Ok(smriti_core::events::Dated { asset_id: r.get(0)?, taken_at: r.get(1)?, at: lat.zip(lon), city: r.get(4)?, country: r.get(5)? })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Caption and object classes of every picture that has either.
+    pub fn captions_and_classes(&self) -> Result<HashMap<i64, (String, String)>> {
+        let mut q = self.db.prepare("SELECT id, COALESCE(caption, ''), COALESCE(classes, '') FROM assets WHERE caption IS NOT NULL OR classes IS NOT NULL")?;
+        let rows = q.query_map([], |r| Ok((r.get::<_, i64>(0)?, (r.get(1)?, r.get(2)?))))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The line of names the keyword index holds for a picture's place.
+    pub fn place_names(&self, asset_id: i64) -> Result<String> {
+        Ok(self.db.query_row("SELECT place FROM assets_fts WHERE rowid = ?1", [asset_id], |r| r.get::<_, Option<String>>(0)).optional()?.flatten().unwrap_or_default())
+    }
+
+    /// Replace the folder's events with these, in one transaction.
+    pub fn replace_events(&mut self, events: &[NewEvent]) -> Result<()> {
+        let tx = self.db.transaction()?;
+        tx.execute("DELETE FROM events", [])?;
+        tx.execute("DELETE FROM events_fts", [])?;
+        tx.execute("UPDATE assets SET event_id = NULL WHERE event_id IS NOT NULL", [])?;
+        for e in events {
+            let Some(&id) = e.assets.first() else { continue };
+            // The cover is the picture in the middle: a first picture is often a false start.
+            let cover = e.assets[e.assets.len() / 2];
+            tx.execute(
+                "INSERT INTO events (id, start_at, end_at, count, title, place, summary, cover_asset) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![id, e.start_at, e.end_at, e.assets.len() as i64, e.title, e.place, e.summary, cover],
+            )?;
+            tx.execute("INSERT INTO events_fts (rowid, title, summary, place) VALUES (?1, ?2, ?3, ?4)", params![id, e.title, e.summary, e.place_names])?;
+            let mut set = tx.prepare_cached("UPDATE assets SET event_id = ?1 WHERE id = ?2")?;
+            for asset in &e.assets {
+                set.execute(params![id, asset])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn event_rows(&self, sql: &str, values: &[&dyn rusqlite::ToSql]) -> Result<Vec<EventRow>> {
+        let mut q = self.db.prepare(sql)?;
+        let rows = q.query_map(values, |r| {
+            let hash: Option<String> = r.get(7)?;
+            Ok(EventRow {
+                id: r.get(0)?,
+                start_at: r.get(1)?,
+                end_at: r.get(2)?,
+                count: r.get(3)?,
+                title: r.get(4)?,
+                place: r.get(5)?,
+                summary: r.get(6)?,
+                cover: hash.map(|h| crate::thumb_path(&self.dir, &h).to_string_lossy().into_owned()).unwrap_or_default(),
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The folder's events, newest first.
+    pub fn events(&self) -> Result<Vec<EventRow>> {
+        self.event_rows(&format!("{EVENT_COLUMNS} ORDER BY e.start_at DESC"), &[])
+    }
+
+    pub fn event(&self, id: i64) -> Result<Option<EventRow>> {
+        Ok(self.event_rows(&format!("{EVENT_COLUMNS} WHERE e.id = ?1"), &[&id])?.pop())
+    }
+
+    /// Events whose title, summary or place match the expression, best first.
+    pub fn event_matches(&self, expression: &str, limit: usize) -> Result<Vec<EventRow>> {
+        self.event_rows(&format!("{EVENT_COLUMNS} JOIN events_fts f ON f.rowid = e.id WHERE events_fts MATCH ?1 ORDER BY bm25(events_fts) LIMIT ?2"), &[&expression, &(limit as i64)])
+    }
+
+    /// The pictures of an event.
+    pub fn event_assets(&self, id: i64) -> Result<Vec<i64>> {
+        let mut q = self.db.prepare_cached("SELECT id FROM assets WHERE event_id = ?1")?;
+        let rows = q.query_map([id], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Assets that have coordinates and no place yet: catalogued before the place table existed.

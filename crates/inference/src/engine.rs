@@ -2,7 +2,7 @@
 //! taken before an indexing job, so the window stays quick while a folder is being indexed.
 use crate::manifest::{Manifest, installed};
 use crate::models::{Detector, Model, Text, Vision};
-use crate::text_models::{CaptionEncoder, Florence, FlorenceFiles, Reader, TextLine};
+use crate::text_models::{CaptionEncoder, Florence, FlorenceFiles, Reader, TextLine, Translator};
 use crate::{Device, Runtime, cosine};
 use anyhow::{Context, Result, bail};
 use crossbeam_channel::{Receiver, Sender, TryRecvError, bounded, select, unbounded};
@@ -30,10 +30,12 @@ pub enum Kind {
     Reader,
     /// BGE-M3: a caption or a query to a vector.
     CapText,
+    /// opus-mt-bn-en: a Bengali query to English.
+    Translator,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 7] = [Kind::SemImage, Kind::SemText, Kind::Detector, Kind::Inst, Kind::Describer, Kind::Reader, Kind::CapText];
+    pub const ALL: [Kind; 8] = [Kind::SemImage, Kind::SemText, Kind::Detector, Kind::Inst, Kind::Describer, Kind::Reader, Kind::CapText, Kind::Translator];
 
     /// The manifest id of the model's main file: its checksum names the self-test reference
     /// and, for the encoders, the vector space.
@@ -51,6 +53,7 @@ impl Kind {
             Kind::Describer => &["cap-vision", "cap-embed", "cap-encoder", "cap-decoder", "cap-tokenizer"],
             Kind::Reader => &["text-rec", "text-det"],
             Kind::CapText => &["cap-text", "cap-text-tokenizer"],
+            Kind::Translator => &["tr-encoder", "tr-decoder", "tr-tokenizer"],
         }
     }
 
@@ -63,6 +66,7 @@ impl Kind {
             Kind::Describer => "Describer (Florence-2)",
             Kind::Reader => "Text reader (EasyOCR Bengali)",
             Kind::CapText => "Caption encoder (BGE-M3)",
+            Kind::Translator => "Query translator (opus-mt, Bengali to English)",
         }
     }
 
@@ -70,7 +74,7 @@ impl Kind {
     /// slow work of describing, so that neither waits for the other's model.
     fn thread(self) -> &'static str {
         match self {
-            Kind::SemText | Kind::CapText => "smriti-text",
+            Kind::SemText | Kind::CapText | Kind::Translator => "smriti-text",
             Kind::Describer | Kind::Reader => "smriti-describe",
             _ => "smriti-pictures",
         }
@@ -109,6 +113,7 @@ enum Job {
     Ground(Vec<u8>, String, Reply<Vec<[f32; 4]>>),
     Read(Arc<image::RgbImage>, Reply<Vec<TextLine>>),
     Caption(String, Reply<Vec<f32>>),
+    Translate(String, Reply<String>),
     Load(Kind, Reply<()>),
     /// The model's answer to the test input, from the processor: what references are made of.
     Reference(Kind, Reply<Vec<f32>>),
@@ -203,6 +208,11 @@ impl Engine {
     /// A caption or a query to its BGE-M3 vector.
     pub fn embed_caption(&self, priority: Priority, text: &str) -> Result<Vec<f32>> {
         self.ask(&self.text, priority, |r| Job::Caption(text.trim().to_owned(), r))
+    }
+
+    /// A Bengali query in English.
+    pub fn translate(&self, text: &str) -> Result<String> {
+        self.ask(&self.text, Priority::Search, |r| Job::Translate(text.trim().to_owned(), r))
     }
 
     fn queue(&self, kind: Kind) -> &Queue {
@@ -325,6 +335,10 @@ impl Worker {
                     Model::Caption(c) => c.embed(&text),
                     _ => bail!("not a caption encoder"),
                 }))),
+                Job::Translate(text, reply) => drop(reply.send(self.model(Kind::Translator).and_then(|m| match m {
+                    Model::Translator(t) => t.translate(&text),
+                    _ => bail!("not a translator"),
+                }))),
                 Job::Load(kind, reply) => drop(reply.send(self.model(kind).map(|_| ()))),
                 Job::Reference(kind, reply) => drop(reply.send(self.open(kind, Device::Cpu).and_then(|mut m| m.signature()))),
                 Job::Unload(reply) => {
@@ -385,6 +399,7 @@ impl Worker {
             }
             Kind::Reader => Model::Reader(Reader::open(rt, &part("text-det")?, &path, device)?),
             Kind::CapText => Model::Caption(CaptionEncoder::open(rt, &path, &part("cap-text-tokenizer")?, device)?),
+            Kind::Translator => Model::Translator(Translator::open(rt, &path, &part("tr-decoder")?, &part("tr-tokenizer")?)?),
             Kind::SemImage => Model::Vision(Vision::sem(rt, &path, device)?),
             Kind::Inst => Model::Vision(Vision::inst(rt, &path, device)?),
             Kind::Detector => Model::Detector(Detector::open(rt, &path, device)?),

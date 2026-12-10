@@ -225,6 +225,8 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         search_commands::search_text,
         search_commands::facets,
         search_commands::point_at,
+        search_commands::events,
+        search_commands::rerank,
         search_commands::open_query_picture,
         search_commands::search_image,
         engine_commands::engine_options,

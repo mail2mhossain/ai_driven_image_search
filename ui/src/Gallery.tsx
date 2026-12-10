@@ -1,7 +1,7 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { commands, type Folder_Serialize as Folder, type GalleryItem_Serialize as Item, type Progress_Serialize as Progress } from "./bindings";
+import { commands, type EventInfo_Serialize as EventInfo, type Folder_Serialize as Folder, type GalleryItem_Serialize as Item, type Progress_Serialize as Progress } from "./bindings";
 import { active, count, day } from "./format";
 
 const PAGE = 200;
@@ -9,11 +9,19 @@ const CELL = 176; // smallest width of a tile, in CSS pixels
 const GAP = 8;
 const CAPTION = 22;
 
-type Props = { folder: Folder; version: number; progress: Progress | undefined; onScan: () => void };
+type Props = { folder: Folder; version: number; progress: Progress | undefined; onScan: () => void; onOpenEvent: (key: string) => void };
 
 /** The selected folder's pictures, newest first. Only the rows on screen exist in the page,
  *  and only the pages those rows need are read, so 50,000 pictures scroll like 50. */
-export default function Gallery({ folder, version, progress, onScan }: Props) {
+export default function Gallery({ folder, version, progress, onScan, onOpenEvent }: Props) {
+  const [view, setView] = useState<"pictures" | "events">("pictures");
+  const [events, setEvents] = useState<EventInfo[] | null>(null);
+  useEffect(() => {
+    commands
+      .events([folder.id])
+      .then(setEvents)
+      .catch(() => setEvents([]));
+  }, [folder.id, version]);
   const scroller = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [total, setTotal] = useState<number | null>(null);
@@ -74,8 +82,17 @@ export default function Gallery({ folder, version, progress, onScan }: Props) {
             {progress.scanning ? "+" : ""}
           </span>
         )}
+        <div className="flex-1" />
+        <div className="flex gap-1 rounded-lg border border-line p-0.5">
+          {(["pictures", "events"] as const).map((v) => (
+            <button key={v} onClick={() => setView(v)} aria-pressed={view === v} className={`rounded-md px-3 py-1 ${view === v ? "bg-accent font-semibold text-accent-ink" : "hover:bg-ink/5"}`}>
+              {v === "pictures" ? "Pictures" : `Events${events?.length ? ` (${count(events.length)})` : ""}`}
+            </button>
+          ))}
+        </div>
       </div>
-      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto" style={{ padding: `0 ${GAP}px` }}>
+      {view === "events" && <Events events={events} onOpen={onOpenEvent} />}
+      <div ref={scroller} className={`min-h-0 flex-1 overflow-y-auto ${view === "events" ? "hidden" : ""}`} style={{ padding: `0 ${GAP}px` }}>
         {total === 0 && !busy && (
           <div className="flex h-full flex-col items-center justify-center gap-3 text-soft">
             <p>{folder.missing ? "This folder is not there right now." : "No pictures are catalogued in this folder yet."}</p>
@@ -99,6 +116,29 @@ export default function Gallery({ folder, version, progress, onScan }: Props) {
           ))}
         </div>
       </div>
+    </div>
+  );
+}
+
+/** The folder's events, newest first. An event opens in Search, as its pictures in the
+ *  order they were taken. */
+function Events({ events, onOpen }: { events: EventInfo[] | null; onOpen: (key: string) => void }) {
+  if (!events) return null;
+  if (events.length === 0)
+    return (
+      <p className="mx-auto max-w-xl p-8 text-center text-soft">
+        No events in this folder yet. An event is four or more pictures taken within a few hours of each other, so it needs pictures that carry the date they were taken. Events are made at the end of a scan.
+      </p>
+    );
+  return (
+    <div className="grid min-h-0 flex-1 content-start gap-3 overflow-y-auto p-4" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))" }}>
+      {events.map((e) => (
+        <button key={e.event_id} onClick={() => onOpen(`${e.folder_id}:${e.event_id}`)} className="flex flex-col overflow-hidden rounded-lg border border-line bg-panel text-left outline-accent hover:border-accent focus-visible:outline-2">
+          {e.cover && <img src={convertFileSrc(e.cover)} alt="" loading="lazy" draggable={false} className="h-40 w-full object-cover" />}
+          <span className="px-3 pt-2 font-semibold">{e.title}</span>
+          <span className="px-3 pb-3 text-sm text-soft">{e.summary}</span>
+        </button>
+      ))}
     </div>
   );
 }

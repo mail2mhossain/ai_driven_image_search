@@ -10,7 +10,7 @@ use roaring::RoaringBitmap;
 use smriti_core::fusion::{AssetKey, Fused, Fusion, Ranked, RankedList, ScoreFusion, WeightedRrf, collapse};
 use smriti_core::query::{PlaceNames, Skip, Vocabulary};
 use smriti_core::roles::ParsedQuery;
-use smriti_core::{Coverage, Detection, FacetValue, Facets, Filters, SearchHit, SearchResponse, WhyMatched, select_objects};
+use smriti_core::{Coverage, Detection, EventInfo, FacetValue, Facets, Filters, SearchHit, SearchResponse, WhyMatched, select_objects};
 use smriti_inference::{Engine, Kind, Priority, prep};
 use smriti_store::{IndexDb, VecReader, VectorIndex, WriterLock, current_cache, ensure_cache};
 use std::collections::HashMap;
@@ -26,6 +26,57 @@ const ITEMS_PER_LIST: usize = 400;
 const POINTER_MARGIN: f32 = 1.25;
 /// Objects of the query picture that are searched for besides the whole picture.
 const QUERY_OBJECTS: usize = 3;
+/// Parts of a compound query that are searched on their own.
+const MAX_PARTS: usize = 3;
+/// Matching events shown above the results.
+const EVENTS_SHOWN: usize = 3;
+
+/// Where the English version of a query that is not in English is used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum English {
+    /// Nowhere: the query is searched as typed.
+    Off,
+    /// Against the pictures only.
+    Words,
+    /// Against the pictures, the captions and the keyword index.
+    All,
+}
+
+/// What a language model made of a query, beside the query itself. Empty with the rules.
+#[derive(Clone, Debug, Default)]
+pub struct Asked {
+    /// The query in English, when it was typed in another language.
+    pub english: Option<String>,
+    /// Other phrasings, written like captions.
+    pub rewrites: Vec<String>,
+    /// The separate things a compound query asks for.
+    pub parts: Vec<String>,
+}
+
+fn bengali(text: &str) -> bool {
+    text.chars().any(|c| ('\u{0980}'..='\u{09FF}').contains(&c))
+}
+
+/// An expression for the events' keyword index that wants every word of the query.
+fn all_words(query: &str) -> Option<String> {
+    let parts: Vec<String> = smriti_core::keywords::words(query).iter().map(|w| if bengali(w) { format!("\"{w}\"*") } else { format!("\"{w}\"") }).collect();
+    (!parts.is_empty()).then(|| parts.join(" AND "))
+}
+
+fn event_info(folder_id: &str, row: smriti_store::EventRow) -> EventInfo {
+    EventInfo { folder_id: folder_id.to_owned(), event_id: row.id as u32, title: row.title, place: row.place, summary: row.summary, count: row.count, start: row.start_at as f64, end: row.end_at as f64, cover: row.cover }
+}
+
+/// What a result tile shows beyond the ranking itself.
+#[derive(Default)]
+struct Extras<'a> {
+    /// Per picture, the object that matched a text query best.
+    pointers: Option<&'a HashMap<AssetKey, Ranked>>,
+    /// The passage the keyword index matched.
+    snippets: HashMap<AssetKey, String>,
+    /// The title of the matching event a picture belongs to.
+    events: HashMap<AssetKey, String>,
+}
 
 /// How the lists of a text search are combined. The defaults are the choice made on the
 /// gold set (docs/PLAN.md, Phase 4); the command line can try others.
@@ -39,11 +90,17 @@ pub struct Tuning {
     pub caption: f32,
     /// Weight of the keyword index. 0 leaves the list out.
     pub keywords: f32,
+    /// Where the English version of a Bengali query is used.
+    pub english: English,
+    /// Weight of the list made from the parts of a compound query. 0 leaves it out.
+    pub parts: f32,
+    /// Weight of the bonus for pictures of an event that matches the query. 0: no bonus.
+    pub event: f32,
 }
 
 impl Default for Tuning {
     fn default() -> Tuning {
-        Tuning { by_score: false, words: 1.0, caption: 0.3, keywords: 0.3 }
+        Tuning { by_score: false, words: 1.0, caption: 0.3, keywords: 0.3, english: English::Words, parts: 0.0, event: 0.0 }
     }
 }
 
@@ -235,11 +292,17 @@ impl Searcher {
     /// Search by text among the pictures that pass the filters. With filters and no words,
     /// the pictures that pass are listed, newest first.
     pub fn text_filtered(&self, engine: &Engine, scopes: &[Scope], query: &str, limit: usize, tuning: &Tuning, filters: &Filters) -> Result<SearchResponse> {
+        self.text_asked(engine, scopes, query, limit, tuning, filters, &Asked::default())
+    }
+
+    /// Search by text, with what a language model made of the query beside the query itself.
+    #[allow(clippy::too_many_arguments)]
+    pub fn text_asked(&self, engine: &Engine, scopes: &[Scope], query: &str, limit: usize, tuning: &Tuning, filters: &Filters, asked: &Asked) -> Result<SearchResponse> {
         let started = Instant::now();
         let mut open = self.open.lock().unwrap();
         let (folders, coverage) = self.prepare(&mut open, engine, scopes)?;
         let done = |hits, coverage, started: Instant| SearchResponse { hits, coverage, took_ms: started.elapsed().as_secs_f64() * 1e3, visual_query: query.to_owned(), ..SearchResponse::default() };
-        let allowed = allowed(&folders, filters)?;
+        let allowed = allowed(scopes, &folders, filters)?;
         if folders.iter().all(Option::is_none) {
             return Ok(done(Vec::new(), coverage, started));
         }
@@ -251,46 +314,162 @@ impl Searcher {
             for (i, folder) in folders.iter().enumerate().filter_map(|(i, f)| f.map(|f| (i, f))) {
                 dated.extend(folder.db.by_date()?.into_iter().filter(|(id, _)| allowed[i].contains(*id as u32)).map(|(id, t)| ((i as u16, id), t.unwrap_or(i64::MIN))));
             }
-            dated.sort_by_key(|(_, t)| std::cmp::Reverse(*t));
+            // An event is read from its first picture to its last; anything else newest first.
+            if filters.event.is_some() {
+                dated.sort_by_key(|(_, t)| *t);
+            } else {
+                dated.sort_by_key(|(_, t)| std::cmp::Reverse(*t));
+            }
             let entries = dated.into_iter().take(limit).enumerate().map(|(n, (key, _))| Ranked { key, item_id: -1, score: -(n as f32) }).collect();
             let fused = WeightedRrf::default().fuse(&[RankedList { name: "filters", weight: 1.0, entries }]);
-            return Ok(done(hits(scopes, &folders, fused, limit, None, &HashMap::new())?, coverage, started));
+            return Ok(done(hits(scopes, &folders, fused, limit, &Extras::default())?, coverage, started));
         }
-        let vector = engine.embed_text(query)?;
+        // A query that is not in English is also searched in English: SigLIP 2 matches
+        // English words to pictures better than Bengali ones (Phase 0). The English comes
+        // from whoever read the query, or from the small translation model on this PC.
+        let mut english = asked.english.as_deref().map(str::trim).filter(|e| !e.is_empty() && !e.eq_ignore_ascii_case(query.trim())).map(str::to_owned);
+        if english.is_none() && bengali(query) && engine.files_installed(&[Kind::Translator]) {
+            english = engine.translate(query).ok().filter(|e| !e.is_empty() && !bengali(e));
+        }
+        if tuning.english == English::Off {
+            english = None;
+        }
+        let everywhere = english.as_deref().filter(|_| tuning.english == English::All);
+        let mut vectors = vec![engine.embed_text(query)?];
+        if let Some(e) = &english {
+            vectors.push(engine.embed_text(e)?);
+        }
         // Pictures are ranked by their whole-picture vector alone. On the gold set, letting
         // object crops compete put the right picture first for 29 of 32 English queries
         // instead of 32, and for 19 Bengali ones instead of 24; as a second fused list they
         // did worse still, because a picture without objects then stands in one list only.
         // The objects are used to point: when one of a result's objects matches the words
         // better than the picture as a whole, its box is drawn.
-        let words = merged(&folders, &allowed, "sem", std::slice::from_ref(&vector), Some(true));
-        let pointers: HashMap<AssetKey, Ranked> = merged(&folders, &allowed, "sem", std::slice::from_ref(&vector), Some(false)).into_iter().map(|r| (r.key, r)).collect();
+        // With two wordings of the query, a picture keeps the higher of its two scores:
+        // joining the two rankings by rank let a bad Bengali ranking pull a good English
+        // one down (Phase 0).
+        let words = merged(&folders, &allowed, "sem", &vectors, Some(true));
+        let pointers: HashMap<AssetKey, Ranked> = merged(&folders, &allowed, "sem", &vectors, Some(false)).into_iter().map(|r| (r.key, r)).collect();
         let mut lists = vec![RankedList { name: "words", weight: tuning.words, entries: words }];
         // The captions are in English; BGE-M3 carries a Bengali query to them. A folder
         // without captions yet simply has nothing in this list. If the caption encoder
         // cannot run, the search goes on without it.
         let described = folders.iter().flatten().any(|f| f.cap.as_ref().is_some_and(|r| !r.is_empty()));
-        if tuning.caption > 0.0
-            && described
-            && let Ok(q) = engine.embed_caption(Priority::Search, query)
-        {
-            lists.push(RankedList { name: "caption", weight: tuning.caption, entries: merged(&folders, &allowed, "cap", &[q], None) });
+        if tuning.caption > 0.0 && described {
+            // Other phrasings a language model gave are caption-like: they are compared here.
+            let wordings = std::iter::once(query).chain(everywhere).chain(asked.rewrites.iter().map(String::as_str));
+            let queries: Vec<Vec<f32>> = wordings.filter_map(|w| engine.embed_caption(Priority::Search, w).ok()).collect();
+            if !queries.is_empty() {
+                lists.push(RankedList { name: "caption", weight: tuning.caption, entries: merged(&folders, &allowed, "cap", &queries, None) });
+            }
         }
-        let mut snippets: HashMap<AssetKey, String> = HashMap::new();
-        if tuning.keywords > 0.0
-            && let Some(expression) = smriti_core::keywords::expression(query)
-        {
-            let mut found = Vec::new();
-            for (i, folder) in folders.iter().enumerate().filter_map(|(i, f)| f.map(|f| (i as u16, f))) {
-                for hit in folder.db.keywords(&expression, 2 * LIST_LENGTH)?.into_iter().filter(|h| allowed[i as usize].contains(h.asset_id as u32)) {
-                    snippets.insert((i, hit.asset_id), hit.snippet);
-                    found.push(Ranked { key: (i, hit.asset_id), item_id: -1, score: hit.score });
+        let mut extras = Extras { pointers: Some(&pointers), ..Extras::default() };
+        if tuning.keywords > 0.0 {
+            let mut found: HashMap<AssetKey, Ranked> = HashMap::new();
+            for expression in std::iter::once(query).chain(everywhere).filter_map(smriti_core::keywords::expression) {
+                for (i, folder) in folders.iter().enumerate().filter_map(|(i, f)| f.map(|f| (i as u16, f))) {
+                    for hit in folder.db.keywords(&expression, 2 * LIST_LENGTH)?.into_iter().filter(|h| allowed[i as usize].contains(h.asset_id as u32)) {
+                        let key = (i, hit.asset_id);
+                        if found.get(&key).is_none_or(|old| hit.score > old.score) {
+                            extras.snippets.insert(key, hit.snippet);
+                            found.insert(key, Ranked { key, item_id: -1, score: hit.score });
+                        }
+                    }
                 }
             }
-            lists.push(RankedList { name: "keywords", weight: tuning.keywords, entries: collapse(found, LIST_LENGTH) });
+            if !found.is_empty() {
+                lists.push(RankedList { name: "keywords", weight: tuning.keywords, entries: collapse(found.into_values(), LIST_LENGTH) });
+            }
+        }
+        // A query with several parts: each part is searched on its own, and a picture is
+        // placed by its mean rank over the parts, so one that shows every part stands above
+        // one that shows a single part very well.
+        let parts: Vec<&str> = asked.parts.iter().map(|p| p.trim()).filter(|p| !p.is_empty()).take(MAX_PARTS).collect();
+        if tuning.parts > 0.0 && parts.len() >= 2 {
+            let part_vectors: Vec<Vec<f32>> = parts.iter().map(|p| engine.embed_text(p)).collect::<Result<_>>()?;
+            // The pictures worth placing: those any list found, and the best of each part.
+            let mut candidates: Vec<RoaringBitmap> = vec![RoaringBitmap::new(); folders.len()];
+            let tops: Vec<Vec<Ranked>> = part_vectors.iter().map(|v| merged(&folders, &allowed, "sem", std::slice::from_ref(v), Some(true))).collect();
+            for r in lists.iter().flat_map(|l| l.entries.iter()).chain(tops.iter().flatten()) {
+                candidates[r.key.0 as usize].insert(r.key.1 as u32);
+            }
+            let count: usize = candidates.iter().map(|c| c.len() as usize).sum();
+            let mut total: HashMap<AssetKey, f32> = HashMap::new();
+            for v in &part_vectors {
+                let mut ranked: Vec<Ranked> = Vec::new();
+                for (i, folder) in folders.iter().enumerate().filter_map(|(i, f)| f.map(|f| (i, f))) {
+                    let Some(reader) = folder.sem.as_ref() else { continue };
+                    // Room for every candidate's whole picture, whatever its objects score.
+                    let items = candidates[i].len() as usize * (smriti_core::MAX_OBJECTS + 1);
+                    ranked.extend(reader.search(v, items, Some(&candidates[i])).into_iter().filter(|h| h.obj_idx < 0).map(|h| Ranked { key: (i as u16, h.asset_id), item_id: h.item_id, score: h.score }));
+                }
+                ranked.sort_by(|a, b| b.score.total_cmp(&a.score).then(a.key.cmp(&b.key)));
+                let mut placed: HashMap<AssetKey, f32> = ranked.iter().enumerate().map(|(n, r)| (r.key, (n + 1) as f32)).collect();
+                for (i, c) in candidates.iter().enumerate() {
+                    for id in c {
+                        let key = (i as u16, id as i64);
+                        *total.entry(key).or_default() += placed.remove(&key).unwrap_or((count + 1) as f32);
+                    }
+                }
+            }
+            let entries = collapse(total.into_iter().map(|(key, sum)| Ranked { key, item_id: -1, score: -sum / parts.len() as f32 }), LIST_LENGTH);
+            lists.push(RankedList { name: "parts", weight: tuning.parts, entries });
+        }
+        // Events whose summary has every word of the query. They are shown above the
+        // results; with `tuning.event`, their pictures that some other list already found
+        // are also moved up a little. An event is no list of its own: a large one would
+        // fill it with hundreds of pictures of equal rank.
+        let mut events: Vec<EventInfo> = Vec::new();
+        let mut in_event: Vec<Ranked> = Vec::new();
+        if let Some(expression) = all_words(english.as_deref().unwrap_or(query)) {
+            for (i, folder) in folders.iter().enumerate().filter_map(|(i, f)| f.map(|f| (i, f))) {
+                for (n, row) in folder.db.event_matches(&expression, EVENTS_SHOWN)?.into_iter().enumerate() {
+                    for id in folder.db.event_assets(row.id)? {
+                        let key = (i as u16, id);
+                        if lists.iter().any(|l| l.entries.iter().any(|r| r.key == key)) {
+                            in_event.push(Ranked { key, item_id: -1, score: -(n as f32) });
+                            extras.events.insert(key, row.title.clone());
+                        }
+                    }
+                    events.push(event_info(&scopes[i].folder_id, row));
+                }
+            }
+            events.truncate(EVENTS_SHOWN);
+        }
+        if tuning.event > 0.0 && !in_event.is_empty() {
+            lists.push(RankedList { name: "event", weight: tuning.event, entries: collapse(in_event, LIST_LENGTH) });
         }
         let fused = if tuning.by_score { ScoreFusion.fuse(&lists) } else { WeightedRrf::default().fuse(&lists) };
-        Ok(done(hits(scopes, &folders, fused, limit, Some(&pointers), &snippets)?, coverage, started))
+        let mut response = done(hits(scopes, &folders, fused, limit, &extras)?, coverage, started);
+        response.english = english;
+        response.parts = if tuning.parts > 0.0 && parts.len() >= 2 { parts.iter().map(|p| (*p).to_owned()).collect() } else { Vec::new() };
+        response.events = events;
+        Ok(response)
+    }
+
+    /// The events of the folders, newest first.
+    pub fn events(&self, scopes: &[Scope]) -> Result<Vec<EventInfo>> {
+        let mut open = self.open.lock().unwrap();
+        let mut all = Vec::new();
+        for scope in scopes {
+            if !open.contains_key(&scope.folder_id) {
+                open.insert(scope.folder_id.clone(), FolderIndex::open(scope)?);
+            }
+            all.extend(open[&scope.folder_id].db.events()?.into_iter().map(|row| event_info(&scope.folder_id, row)));
+        }
+        all.sort_by(|a, b| b.start.total_cmp(&a.start));
+        Ok(all)
+    }
+
+    /// One event, by the key a filter names it with ("<folder id>:<event id>").
+    pub fn event(&self, scopes: &[Scope], key: &str) -> Result<Option<EventInfo>> {
+        let Some((folder_id, id)) = key.rsplit_once(':').and_then(|(f, id)| Some((f, id.parse::<i64>().ok()?))) else { return Ok(None) };
+        let Some(scope) = scopes.iter().find(|s| s.folder_id == folder_id) else { return Ok(None) };
+        let mut open = self.open.lock().unwrap();
+        if !open.contains_key(&scope.folder_id) {
+            open.insert(scope.folder_id.clone(), FolderIndex::open(scope)?);
+        }
+        Ok(open[&scope.folder_id].db.event(id)?.map(|row| event_info(folder_id, row)))
     }
 
     /// Search by image. Two signals with opposite strengths are fused: DINOv2 finds the same
@@ -305,7 +484,7 @@ impl Searcher {
         let started = Instant::now();
         let mut open = self.open.lock().unwrap();
         let (folders, coverage) = self.prepare(&mut open, engine, scopes)?;
-        let allowed = allowed(&folders, filters)?;
+        let allowed = allowed(scopes, &folders, filters)?;
         if folders.iter().all(Option::is_none) {
             return Ok(SearchResponse { coverage, ..SearchResponse::default() });
         }
@@ -335,7 +514,7 @@ impl Searcher {
             RankedList { name: "scene", weight: if same.is_empty() { 1.0 } else { scene_weight }, entries: merged(&folders, &allowed, "sem", &[scene], None) },
         ];
         let fused = WeightedRrf::default().fuse(&lists);
-        Ok(SearchResponse { hits: hits(scopes, &folders, fused, limit, None, &HashMap::new())?, coverage, took_ms: started.elapsed().as_secs_f64() * 1e3, ..SearchResponse::default() })
+        Ok(SearchResponse { hits: hits(scopes, &folders, fused, limit, &Extras::default())?, coverage, took_ms: started.elapsed().as_secs_f64() * 1e3, ..SearchResponse::default() })
     }
 }
 
@@ -359,11 +538,15 @@ fn country_bn(country: &str) -> &'static str {
 
 /// Per folder, the pictures a search may return: those with a file that is still there
 /// and, when there are filters, that pass them.
-fn allowed(folders: &[Option<&FolderIndex>], filters: &Filters) -> Result<Vec<RoaringBitmap>> {
+fn allowed(scopes: &[Scope], folders: &[Option<&FolderIndex>], filters: &Filters) -> Result<Vec<RoaringBitmap>> {
+    // An event belongs to one folder: nothing of the others passes.
+    let event_folder = filters.event.as_deref().and_then(|e| e.rsplit_once(':')).map(|(folder, _)| folder);
     folders
         .iter()
-        .map(|f| match f {
+        .zip(scopes)
+        .map(|(f, scope)| match f {
             None => Ok(RoaringBitmap::new()),
+            Some(_) if event_folder.is_some_and(|id| id != scope.folder_id) => Ok(RoaringBitmap::new()),
             Some(f) => Ok(match f.db.allowed(filters)? {
                 Some(ids) => &f.present & &ids.into_iter().collect::<RoaringBitmap>(),
                 None => f.present.clone(),
@@ -385,10 +568,9 @@ fn merged(folders: &[Option<&FolderIndex>], allowed: &[RoaringBitmap], space: &s
     collapse(all.filter(|(is_whole, _)| whole.is_none_or(|w| w == *is_whole)).map(|(_, r)| r), LIST_LENGTH)
 }
 
-/// The top of the fused ranking with everything a result tile shows. `pointers` holds, per
-/// picture, the object that matched a text query best; `snippets` the passage the keyword
-/// index matched.
-fn hits(scopes: &[Scope], folders: &[Option<&FolderIndex>], fused: Vec<Fused>, limit: usize, pointers: Option<&HashMap<AssetKey, Ranked>>, snippets: &HashMap<AssetKey, String>) -> Result<Vec<SearchHit>> {
+/// The top of the fused ranking with everything a result tile shows.
+fn hits(scopes: &[Scope], folders: &[Option<&FolderIndex>], fused: Vec<Fused>, limit: usize, extras: &Extras) -> Result<Vec<SearchHit>> {
+    let (pointers, snippets) = (extras.pointers, &extras.snippets);
     let mut out = Vec::with_capacity(limit);
     for f in fused {
         if out.len() >= limit {
@@ -418,10 +600,11 @@ fn hits(scopes: &[Scope], folders: &[Option<&FolderIndex>], fused: Vec<Fused>, l
             score: f.score,
             bbox: lead.as_ref().and_then(|i| i.bbox).map(|b| b.to_vec()),
             object: lead.map(|i| i.class_name),
-            why: f.why.iter().map(|r| WhyMatched { list: r.list.to_owned(), rank: r.rank, score: r.score, object: object_of(r.item_id).map(|i| i.class_name), snippet: snippets.get(&f.key).filter(|_| r.list == "keywords").cloned() }).collect(),
+            why: f.why.iter().map(|r| WhyMatched { list: r.list.to_owned(), rank: r.rank, score: r.score, object: object_of(r.item_id).map(|i| i.class_name), snippet: match r.list { "keywords" => snippets.get(&f.key).cloned(), "event" => extras.events.get(&f.key).cloned(), _ => None } }).collect(),
             caption: text.caption,
             text: text.ocr_text,
             text_model: text.text_model,
+            event_id: info.event_id.map(|id| id as u32),
         });
     }
     Ok(out)

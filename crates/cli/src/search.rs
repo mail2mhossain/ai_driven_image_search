@@ -3,7 +3,7 @@ use crate::models;
 use anyhow::{Context, Result};
 use smriti_core::{FileKind, Profile, SearchResponse};
 use smriti_inference::Engine;
-use smriti_search::{Scope, Searcher, Tuning};
+use smriti_search::{Asked, English, Scope, Searcher, Tuning};
 use smriti_store::AppStore;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -30,6 +30,15 @@ fn show(r: &SearchResponse) {
         }
     }
     println!("{:.0} ms", r.took_ms);
+    if let Some(e) = &r.english {
+        println!("also searched in English as: {e}");
+    }
+    if !r.parts.is_empty() {
+        println!("parts searched on their own: {}", r.parts.join(" | "));
+    }
+    for e in &r.events {
+        println!("event: {} ({})", e.title, e.summary);
+    }
     for (i, h) in r.hits.iter().enumerate() {
         let why: Vec<String> = h.why.iter().map(|w| format!("{} #{} {:.3}{}", w.list, w.rank, w.score, w.object.as_ref().map(|o| format!(" ({o})")).unwrap_or_default())).collect();
         println!("{:>3}  {:.4}  {}  [{}]{}", i + 1, h.score, h.rel_path, why.join("; "), h.bbox.as_ref().map(|b| format!("  box {:.2},{:.2},{:.2},{:.2}", b[0], b[1], b[2], b[3])).unwrap_or_default());
@@ -40,6 +49,106 @@ fn show(r: &SearchResponse) {
             println!("       caption: {c}");
         }
     }
+}
+
+/// A query with its parts given by hand ("a | b | c"), as a language model would split it.
+pub fn text_parts(profile: Profile, use_gpu: bool, ids: &str, query: &str, parts: &str, limit: usize) -> Result<()> {
+    let engine = models::engine(profile, use_gpu)?;
+    let store = AppStore::open(&smriti_platform::data_dir()?)?;
+    let asked = Asked { parts: parts.split('|').map(|p| p.trim().to_owned()).collect(), ..Asked::default() };
+    show(&Searcher::default().text_asked(&engine, &scopes(&store, ids)?, query, limit, &Tuning::default(), &Default::default(), &asked)?);
+    Ok(())
+}
+
+/// Bengali text to English with the model on this PC, one line per argument.
+pub fn translate(profile: Profile, use_gpu: bool, texts: &[String]) -> Result<()> {
+    let engine = models::engine(profile, use_gpu)?;
+    engine.translate("সৈকত")?;
+    for text in texts {
+        let t = Instant::now();
+        let english = engine.translate(text)?;
+        println!("{:>5.0} ms  {text}  =>  {english}", t.elapsed().as_secs_f64() * 1e3);
+    }
+    Ok(())
+}
+
+/// A folder's events, newest first.
+pub fn events(ids: &str) -> Result<()> {
+    let store = AppStore::open(&smriti_platform::data_dir()?)?;
+    let found = Searcher::default().events(&scopes(&store, ids)?)?;
+    for e in &found {
+        println!("{:>8}  {}\n          {}", e.event_id, e.title, e.summary);
+    }
+    println!("{} events", found.len());
+    Ok(())
+}
+
+fn gold_lines(gold: &Path) -> Result<Vec<Vec<String>>> {
+    Ok(std::fs::read_to_string(gold)?.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()).map(|l| l.split('\t').map(str::to_owned).collect()).collect())
+}
+
+/// The gold set's Bengali queries with and without their English version, and the English
+/// queries as the yardstick.
+pub fn eval_english(profile: Profile, use_gpu: bool, id: &str, gold: &Path) -> Result<()> {
+    let engine = models::engine(profile, use_gpu)?;
+    let store = AppStore::open(&smriti_platform::data_dir()?)?;
+    let scope = scopes(&store, id)?;
+    let searcher = Searcher::default();
+    let gold = gold_lines(gold)?;
+    println!("{:<52} {:>7} {:>8} {:>6} {:>10}", "", "first", "in 10", "MRR", "median");
+    let run = |name: &str, column: usize, english: English, show_misses: bool| -> Result<()> {
+        let mut score = Score::default();
+        let mut misses = Vec::new();
+        let mut times = Vec::new();
+        for cols in &gold {
+            anyhow::ensure!(cols.len() == 4, "a gold line needs four columns");
+            let targets: Vec<&str> = cols[1].split(',').collect();
+            let r = searcher.text_with(&engine, &scope, &cols[column], 100, &Tuning { english, ..Tuning::default() })?;
+            let rank = r.hits.iter().position(|h| targets.contains(&stem(&h.rel_path))).map(|p| p + 1);
+            score.add(rank);
+            times.push(r.took_ms);
+            if rank != Some(1) && show_misses {
+                misses.push(format!("    {} => {} -> {}", cols[column], r.english.unwrap_or_default(), rank.map_or("not found".to_owned(), |r| format!("place {r}"))));
+            }
+        }
+        let n = score.queries.max(1) as f64;
+        times.sort_by(|a, b| a.total_cmp(b));
+        println!("{name:<52} {:>3}/{:<3} {:>8.2} {:>6.3} {:>7.0} ms", score.top1, score.queries, score.top10 as f64 / n, score.reciprocal / n, times[times.len() / 2]);
+        if !misses.is_empty() {
+            println!("{}", misses.join("\n"));
+        }
+        Ok(())
+    };
+    run("English, as written", 2, English::Off, false)?;
+    run("Bengali, as typed", 3, English::Off, false)?;
+    run("Bengali, English version against the pictures", 3, English::Words, false)?;
+    run("Bengali, English version against all three lists", 3, English::All, true)?;
+    Ok(())
+}
+
+/// Compound queries, each with its parts written by hand as a language model would split
+/// it: targets <tab> query <tab> part | part | part. With and without the parts.
+pub fn eval_parts(profile: Profile, use_gpu: bool, id: &str, gold: &Path) -> Result<()> {
+    let engine = models::engine(profile, use_gpu)?;
+    let store = AppStore::open(&smriti_platform::data_dir()?)?;
+    let scope = scopes(&store, id)?;
+    let searcher = Searcher::default();
+    let gold = gold_lines(gold)?;
+    for weight in [0.0f32, 0.5, 1.0, 2.0] {
+        let mut score = Score::default();
+        let mut places = Vec::new();
+        for cols in &gold {
+            anyhow::ensure!(cols.len() == 3, "a compound line needs three columns");
+            let targets: Vec<&str> = cols[0].split(',').collect();
+            let asked = Asked { parts: cols[2].split('|').map(|p| p.trim().to_owned()).collect(), ..Asked::default() };
+            let r = searcher.text_asked(&engine, &scope, &cols[1], 100, &Tuning { parts: weight, ..Tuning::default() }, &Default::default(), &asked)?;
+            let rank = r.hits.iter().position(|h| targets.contains(&stem(&h.rel_path))).map(|p| p + 1);
+            score.add(rank);
+            places.push(rank.map_or("-".to_owned(), |r| r.to_string()));
+        }
+        println!("parts weight {weight:<4} {}   places: {}", score.line(), places.join(" "));
+    }
+    Ok(())
 }
 
 pub fn text(profile: Profile, use_gpu: bool, ids: &str, query: &str, limit: usize) -> Result<()> {
@@ -157,15 +266,15 @@ pub fn eval_text(profile: Profile, use_gpu: bool, id: &str, gold: &Path) -> Resu
     let scope = scopes(&store, id)?;
     let searcher = Searcher::default();
     let gold: Vec<Vec<String>> = std::fs::read_to_string(gold)?.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()).map(|l| l.split('\t').map(str::to_owned).collect()).collect();
-    let mut rows: Vec<(String, Tuning)> = vec![("pictures alone".into(), Tuning { by_score: false, words: 1.0, caption: 0.0, keywords: 0.0 })];
+    let mut rows: Vec<(String, Tuning)> = vec![("pictures alone".into(), Tuning { by_score: false, words: 1.0, caption: 0.0, keywords: 0.0, ..Tuning::default() })];
     for by_score in [false, true] {
         let how = if by_score { "score" } else { "rank" };
         for (caption, keywords) in [(0.5, 0.0), (1.0, 0.0), (0.0, 0.5), (0.0, 1.0), (0.3, 0.3), (0.5, 0.5), (1.0, 0.5), (0.5, 1.0), (1.0, 1.0)] {
-            rows.push((format!("{how}: captions {caption} keywords {keywords}"), Tuning { by_score, words: 1.0, caption, keywords }));
+            rows.push((format!("{how}: captions {caption} keywords {keywords}"), Tuning { by_score, words: 1.0, caption, keywords, ..Tuning::default() }));
         }
     }
-    rows.push(("captions alone".into(), Tuning { by_score: false, words: 0.0, caption: 1.0, keywords: 0.0 }));
-    rows.push(("keywords alone".into(), Tuning { by_score: false, words: 0.0, caption: 0.0, keywords: 1.0 }));
+    rows.push(("captions alone".into(), Tuning { by_score: false, words: 0.0, caption: 1.0, keywords: 0.0, ..Tuning::default() }));
+    rows.push(("keywords alone".into(), Tuning { by_score: false, words: 0.0, caption: 0.0, keywords: 1.0, ..Tuning::default() }));
     println!("{:<36} {:^26} {:^26} {:^17}", "", "English", "Bengali", "text queries");
     println!("{:<36} {:>7} {:>9} {:>6}   {:>7} {:>9} {:>6}   {:>7} {:>7}", "lists", "first", "in 10", "MRR", "first", "in 10", "MRR", "En first", "Bn first");
     for (name, tuning) in &rows {

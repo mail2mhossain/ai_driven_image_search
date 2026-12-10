@@ -751,28 +751,34 @@ Tasks (5a: the parser, image type, filters, `Grounder`, region select; 5b: the r
       values, camera names → filters; the rest is the visual query. Bengali digits and month
       names are normalised, and place names match through GeoNames alternate names.
       *As built (5a): `crates/core/src/query.rs`. Years, a month beside a year, ranges ("2019 to 2021", "২০১৯ থেকে ২০২১"), "after", "before", "since", "last year", "this month", "yesterday" and their Bengali forms; Bengali digits and month names; places and camera models, but only those that pictures of the searched folders have, so "Paris" stays a word unless a picture was taken there. Bengali place names come from the line of names the keyword index already holds, and a Bengali name also matches with its case ending (ঢাকায়). A month without a year is not a date. Each filter read from the query is shown as a chip; removing the chip puts its words back into the query. With filters and no other words, the pictures that pass are listed newest first. **Limits:** country names in Bengali are a short fixed list; a camera is recognised by its full model name only.*
-- [ ] English version of a Bengali query: the `QueryRewriter` call below also returns an English
+- [x] English version of a Bengali query: the `QueryRewriter` call below also returns an English
       version when the query is Bengali; both are searched and fused. Checked on the gold set:
       Bengali queries with and without it.
+      *As built (5b): with the rules, the English comes from opus-mt-bn-en inside the app (8-bit, on the processor, 12 to 28 ms a query; 152 MB more to download); with an API chosen for reading the query, from the API. A picture keeps the higher of its two scores against the Bengali and the English wording. Gold set, 32 Bengali queries, right picture first / in the first ten / MRR / median time: as typed 27 / 0.91 / 0.856 / 742 ms; with the English against the pictures **26 / 1.00 / 0.885 / 1200 ms (the default)**; with the English against the captions and keywords too 26 / 1.00 / 0.887 / 1465 ms. So it is not a clean win: the bad misses go (place 23 to 2, 16 to 2, 12 to 1), every right picture is now in the first ten, and two queries lose first place to a wrong translation ("Science Conclusion", "brimming blue suit"); a Bengali query also takes about half a second longer, for the second run of the query encoder. Joining the two rankings by adding scores gave 27 / 1.00 / 0.876, by adding scores scaled to each ranking's best 26 / 1.00 / 0.859. The translator has no graphics-card path in the app: Phase 0 showed one works, with 920 MB of other files, and at this speed on the processor it was not wired.*
 - [ ] LLM `QueryRewriter` (the in-app language model if Phase 0 kept it, or an API): one call returning filters, a cleaned visual
       query and up to two caption-style rewrites as JSON; constrained so it cannot add entities or
       numbers that were not in the query; rule-based result used on timeout or invalid output.
+      *As built (5b), for the three APIs only: the in-app language model is not offered (Phase 0: 15 to 20 s a query). The API's wording becomes the query (or, for a Bengali query, its English version), its rewrites are compared with the captions, its filters are applied as in 5a. `guard` in `crates/providers/src/chat.rs` drops any wording with a number the query does not have, or, for a query in Latin letters, a capitalised word it does not have; names cannot be checked across scripts. On an error or a timeout the rules' reading is used, with a note. **Not run against a real API:** unit tests with recorded answers only.*
 - [ ] Compound queries: the same call also returns up to three sub-queries when the query has
       several parts ("daughter in a red dress on the beach at sunset" → the person and dress, the
       beach, the sunset). Each sub-query is searched on its own, the lists are collapsed per
       photo and fused, and photos that match every part rank above photos that match one. With
       rules only there is no splitting. The idea comes from the MeMo article
       (`no_chunking_no_vector.pdf`), where a planning model breaks a question into smaller ones.
-- [ ] Events: group a folder's photos by gaps in time and distance into events (a trip, a
+      *As built (5b): each part is searched on its own among the candidates, and a picture is placed by its mean rank over the parts (list "parts"). Parts come only from an API; none has been asked. Measured with parts written by hand (`eval/compound.tsv`, 14 queries on the 38 pictures, `smriti-cli eval-parts`): without parts 14 of 14 first; with the parts list at weight 0.5, 14; at weight 1 or 2, 13. The set is too easy to show a gain, so by the rule below **the parts list is off by default** (`Tuning::parts` = 0). A real folder with harder compound queries is needed to decide.*
+- [x] Events: group a folder's photos by gaps in time and distance into events (a trip, a
       party, a day out), stored in `index.db` (`events`, `assets.event_id`). Each event gets a
       summary: by default built without a language model, from its date range, place and the
       most frequent caption words and object classes; with an LLM engine, one written sentence.
       Regrouping is incremental when photos are added or removed.
+      *As built (5b): `crates/core/src/events.rs`. A gap of more than 6 hours, or a jump of more than 50 km within an hour or more, starts a new event; days of a trip are joined when both are away from the folder's commonest city, at most 36 hours and 200 km apart; fewer than four pictures are no event. The summary is made without a language model: dates, place, the commonest caption words and object classes. An event's id is the asset id of its first picture, so ids survive a regrouping. **Regrouping is not incremental:** the whole folder is grouped again at the end of a run when its dated pictures, places or captions changed (grouping 50,000 pictures took 6 ms; the writes were not timed at that size). **Not built:** the sentence written by a language model. Checked on a folder of 38 pictures given invented dates and places: the four events planned, the two-day trip joined into one.*
 - [ ] Event summaries in search (FTS5 over the summaries): a matching event gives a small bonus
       to its photos that are already in another list, and is shown as a row above the results
       that opens the event. It is not a ranked list of its own, since one large event would fill
       it with hundreds of photos of equal rank. "Why it matched" names the event.
-- [ ] UI: an Events view of the selected folder, and "more from this event" on a result.
+      *As built (5b): events whose title, summary or place names hold every word of the query (its English version for a Bengali query) are shown above the results, three at most, and open as that event's pictures. The bonus for their pictures is built (list "event") and **off by default** (`Tuning::event` = 0): no real folder with events and event-level queries was at hand to show that it helps.*
+- [x] UI: an Events view of the selected folder, and "more from this event" on a result.
+      *As built (5b): Gallery has Pictures and Events; an event opens in Search as a filter chip with its pictures in the order they were taken, and can be searched within. A result that belongs to an event has "More from this event".*
 - [ ] Image type: label each image as photo, screenshot, document or graphic by comparing its
       stored whole-image SigLIP 2 vector with the text vectors of a few fixed label phrases, and
       store the label and its margin in `assets.kind`. No new model and no re-embedding; it runs
@@ -791,6 +797,7 @@ Tasks (5a: the parser, image type, filters, `Grounder`, region select; 5b: the r
 - [ ] `Reranker`: an optional step, off by default, that gives the top 20 thumbnails and the
       query to a vision model (an API, or the in-app language model if its image input and speed
       allow) and reorders them; results appear first and reorder afterwards.
+      *As built (5b), for the three APIs only (Phase 0: the in-app model takes about 19 s a picture). Off by default. The results are shown first; the first 20 thumbnails then go to the chosen model and the list moves when the answer comes, with the model's name and the seconds it took. Every folder the thumbnails come from must be confirmed for sending. **Not run against a real API,** so the gold-set numbers with and without reranking, and its latency, are still owed.*
 - [x] Region select on the query image in search by image.
       *As built (5a): a rectangle dragged on the query picture becomes the query, beside the object boxes of Phase 2.*
 
@@ -808,17 +815,25 @@ reranking, with its added latency recorded, so the default can be decided. The g
 event-level queries, and results are recorded with and without sub-query splitting and with and
 without the event bonus; each stays on by default only if it helps.
 
-**State of the phase.** 5a is built: the rule-based parser, image type, filters, pointing and
-region select. 5b is not started: the English version of a Bengali query, the LLM query
-rewriter beyond what Phase 3 wired (an API chosen for reading the query is now called, and
-its dates, place and kind become filters; its rewrites and sub-queries are not used yet),
-compound queries, events and reranking.
+**State of the phase.** 5a and 5b are built. What a model on this PC can do is tested: the
+English version of a Bengali query, events, the Events view. What needs an API is built and
+tested only against recorded answers, because no API call has been made: query rewriting,
+compound queries from the API's split, reranking. Two things are off by default under the
+rule of the exit check ("on only if it helps"), because the test set could not show a gain:
+the parts list of a compound query and the event bonus. Not built: event summaries written
+by a language model, and incremental regrouping.
 
 5a exit check: "beach 2023" and "সমুদ্র সৈকত ২০২৩" both read as the words plus the year 2023
 (unit tests), and on the test folders "sign 2023" and "সাইনবোর্ড ২০২৩" return only the one
 picture taken in 2023. With an LLM engine: not run, no API call has been made. A box on an
 opened result: only the first call was timed in this build, 12 to 30 s with the model
 loading; Phase 0 measured about 2 s a picture once it is loaded.
+
+---
+
+5b exit check: Bengali queries with and without the English version are in the task above.
+Compound queries with and without their parts: 14 of 14 against 13 or 14 of 14. Reranking
+and the event bonus: not measured (no API call; no real folder with events).
 
 ---
 

@@ -1,7 +1,7 @@
 //! Commands for the model files and for the two searches.
 use crate::commands::{Answer, text, with_index};
 use crate::{AppState, Download};
-use smriti_core::{DownloadProgress, Facets, FileKind, Filters, ImageQuery, ModelFileStatus, ModelsStatus, QueryPicture, RunState, SearchResponse};
+use smriti_core::{AppliedFilter, DownloadProgress, EventInfo, Facets, FileKind, Filters, ImageQuery, ModelFileStatus, ModelsStatus, QueryPicture, Reordered, RunState, SearchResponse};
 use smriti_inference::Kind;
 use smriti_inference::manifest::{Manifest, installed};
 use smriti_search::Scope;
@@ -27,6 +27,9 @@ pub(crate) fn file_label(id: &str) -> &'static str {
         "cap-text-tokenizer" => "Caption encoder's word list",
         "text-det" => "Text finder (PP-OCRv5)",
         "text-rec" => "Text reader (EasyOCR Bengali)",
+        "tr-encoder" => "Query translator (opus-mt): reads Bengali",
+        "tr-decoder" => "Query translator (opus-mt): writes English",
+        "tr-tokenizer" => "Query translator's word list",
         _ => "Model file",
     }
 }
@@ -149,11 +152,64 @@ pub fn search_text(app: AppHandle, state: State<AppState>, query: String, folder
             parsed.visual_query = local.visual_query.clone();
         }
     }
-    let (filters, chips) = smriti_core::query::combine(&parsed, &filters);
-    let mut response = state.searcher.text_filtered(&engine, &scopes, &parsed.visual_query, limit.clamp(1, 500) as usize, &smriti_search::Tuning::default(), &filters).map_err(text)?;
+    // What an API made of the query beyond its filters. A Bengali query stays the query,
+    // with the API's English beside it; an English one is searched in the API's wording.
+    let bengali = local.visual_query.chars().any(|c| ('\u{0980}'..='\u{09FF}').contains(&c));
+    let (words, asked) = if parsed == local {
+        (parsed.visual_query.clone(), smriti_search::Asked::default())
+    } else {
+        let asked = smriti_search::Asked { english: bengali.then(|| parsed.visual_query.clone()), rewrites: parsed.rewrites.clone(), parts: parsed.sub_queries.clone() };
+        (if bengali { local.visual_query.clone() } else { parsed.visual_query.clone() }, asked)
+    };
+    let (filters, mut chips) = smriti_core::query::combine(&parsed, &filters);
+    name_event(&state, &scopes, &filters, &mut chips);
+    let mut response = state.searcher.text_asked(&engine, &scopes, &words, limit.clamp(1, 500) as usize, &smriti_search::Tuning::default(), &filters, &asked).map_err(text)?;
     response.filters = chips;
     response.note = note;
     Ok(response)
+}
+
+/// Put the event's title on the chip of an event filter.
+fn name_event(state: &AppState, scopes: &[Scope], filters: &Filters, chips: &mut [AppliedFilter]) {
+    if let (Some(key), Some(chip)) = (&filters.event, chips.iter_mut().find(|c| c.field == "event")) {
+        chip.label = match state.searcher.event(scopes, key) {
+            Ok(Some(e)) => e.title,
+            _ => "an event that is no longer there".to_owned(),
+        };
+    }
+}
+
+/// The events of the given folders, newest first.
+#[tauri::command(async)]
+pub fn events(state: State<AppState>, folder_ids: Vec<String>) -> Answer<Vec<EventInfo>> {
+    state.searcher.events(&scopes(&state, &folder_ids)?).map_err(text)
+}
+
+/// Results a vision model may look at to reorder them.
+const RERANKED: usize = 20;
+
+/// Put the top results of a text search in the order a vision model gives them after
+/// looking at their thumbnails. None when no engine is chosen for this in Settings, which
+/// is the default. The results are shown before this is asked for, and move afterwards.
+/// The thumbnails leave the PC, so every folder they come from must be confirmed for sending.
+#[tauri::command(async)]
+pub fn rerank(app: AppHandle, state: State<AppState>, query: String, folder_ids: Vec<String>, asset_ids: Vec<u32>) -> Answer<Option<Reordered>> {
+    let choice = state.settings().engines.rerank;
+    if choice.is_local() || asset_ids.len() < 2 || folder_ids.len() != asset_ids.len() {
+        return Ok(None);
+    }
+    let started = std::time::Instant::now();
+    let mut thumbs = Vec::new();
+    for (folder_id, asset_id) in folder_ids.iter().zip(&asset_ids).take(RERANKED) {
+        let info = with_index(&state, folder_id, |ix| ix.asset_info(*asset_id as i64))?.ok_or("That picture is no longer in the folder.")?;
+        thumbs.push(image::open(&info.thumb).map_err(|e| format!("{}: {e}", info.thumb))?.to_rgb8());
+    }
+    let mut confirmed = true;
+    for folder_id in folder_ids.iter().take(RERANKED) {
+        confirmed &= state.store.lock().unwrap().cloud_opt_in(folder_id).map_err(text)?;
+    }
+    let (order, note) = crate::engine_commands::router(&app).rerank(&query, &thumbs, smriti_providers::Consent::Folder { confirmed });
+    Ok(Some(Reordered { order: order.into_iter().map(|i| i as u32).collect(), model: choice.model, seconds: started.elapsed().as_secs_f64(), note }))
 }
 
 /// What the given folders' pictures can be filtered by.
@@ -270,8 +326,10 @@ pub fn search_image(state: State<AppState>, query: ImageQuery, folder_ids: Vec<S
         Some(_) => return Err("A region is four numbers.".into()),
         None => None,
     };
-    let (filters, chips) = smriti_core::query::combine(&Default::default(), &filters);
-    let mut response = state.searcher.image_filtered(&engine, &scopes(&state, &folder_ids)?, &img, region, query.scene_weight, limit.clamp(1, 500) as usize, &filters).map_err(text)?;
+    let (filters, mut chips) = smriti_core::query::combine(&Default::default(), &filters);
+    let scopes = scopes(&state, &folder_ids)?;
+    name_event(&state, &scopes, &filters, &mut chips);
+    let mut response = state.searcher.image_filtered(&engine, &scopes, &img, region, query.scene_weight, limit.clamp(1, 500) as usize, &filters).map_err(text)?;
     response.filters = chips;
     Ok(response)
 }

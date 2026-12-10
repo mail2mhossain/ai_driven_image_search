@@ -263,7 +263,7 @@ model that produced it, so changing one model re-embeds only that space.
 | Describer + grounder | Florence-2-base (caption, OCR, phrase grounding) | MIT | Florence-2-large; the optional in-app language model (section 9a) |
 | Caption text encoder | BGE-M3, 1024-d, multilingual, on CPU | MIT | Qwen3-Embedding-0.6B (Apache 2.0); bge-base-en-v1.5 for an English-only profile |
 | Query rewriter | rule-based | — | the optional in-app language model (Gemma 3 4B, ONNX, on CPU; 15 to 20 s per query in Phase 0) |
-| Bengali query translator | opus-mt-bn-en, 8-bit, on CPU (36 ms per query) | Apache 2.0 | IndicTrans2 distilled (MIT); the in-app language model; an API |
+| Bengali query translator | opus-mt-bn-en, 8-bit, on CPU (36 ms per query in Phase 0; 12 to 28 ms as built in Phase 5b) | Apache 2.0 | IndicTrans2 distilled (MIT); the in-app language model; an API |
 | Bengali text reader | PP-OCRv5 mobile detector + EasyOCR Bengali recogniser, on the CPU or on DirectML with fixed widths | Apache 2.0 | an API describer; Tesseract `ben` (Apache 2.0, C++ library) |
 
 Excluded by the freeware requirement: all Ultralytics YOLO models (AGPL-3.0), DEIMv2 (non-commercial), the RF-DETR sizes outside Nano/Small/Medium/Large (Roboflow PML

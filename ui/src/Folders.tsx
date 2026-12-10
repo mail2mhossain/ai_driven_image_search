@@ -88,6 +88,8 @@ function FolderCard({ folder, hardware, selected, progress, versions, onChanged,
       ? `Preparing pictures for search by text: ${count(q.vectors_done)} of ${count(q.vectors_total)}. Search already covers the ones done.`
       : q.stage === "kinds"
         ? "Sorting pictures into photos, screenshots, documents and graphics…"
+        : q.stage === "events"
+        ? "Grouping pictures into events…"
         : q.stage === "text"
         ? `Describing each picture and reading the text in it: ${count(q.text_done)} of ${count(q.text_total)}. Search already works; this adds to it.`
         : `Finding the objects in each picture, for search by image: ${count(q.objects_done)} of ${count(q.objects_total)}`;

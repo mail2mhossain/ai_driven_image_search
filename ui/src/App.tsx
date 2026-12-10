@@ -12,6 +12,7 @@ type Screen = "search" | "gallery" | "folders" | "settings";
 
 export default function App() {
   const [screen, setScreen] = useState<Screen>("search");
+  const [eventToOpen, setEventToOpen] = useState<string | null>(null); // an event chosen in the Gallery
   const [folders, setFolders] = useState<Folder[] | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [progress, setProgress] = useState<Record<string, Progress>>({});
@@ -126,10 +127,16 @@ export default function App() {
 
       <main className="min-h-0 flex-1">
         {/* Search stays mounted, so a query and its results survive a visit to another screen. */}
-        <Search folders={folders} models={models} visible={screen === "search"} versions={versions} />
+        <Search folders={folders} models={models} visible={screen === "search"} versions={versions} openEvent={eventToOpen} onEventOpened={() => setEventToOpen(null)} />
         {screen === "gallery" &&
           (selected ? (
-            <Gallery key={selected.id} folder={selected} version={versions[selected.id] ?? 0} progress={progress[selected.id]} onScan={() => scan(selected.id)} />
+            <Gallery key={selected.id} folder={selected} version={versions[selected.id] ?? 0} progress={progress[selected.id]}
+              onScan={() => scan(selected.id)}
+              onOpenEvent={(key) => {
+                setEventToOpen(key);
+                setScreen("search");
+              }}
+            />
           ) : (
             <Empty onGo={() => setScreen("folders")} />
           ))}

@@ -1,0 +1,18 @@
+# Compound queries: a query with several parts, and the parts as a language model would
+# split it. targets <tab> query <tab> part | part | part. The pictures are the 38 of
+# spikes/data/photos. `smriti-cli eval-parts` reads this file. The queries were written
+# with the pictures' captions in view, so the search without parts already does well here.
+img023_107	a woman on a bed with two cats and a phone	a woman lying on a bed | two cats | a mobile phone
+img016_74	woman in a kitchen with oranges on the table	a woman standing | a kitchen | oranges on a table
+img010_51	woman in a blue suit on a road in the desert	a woman in a blue suit | a desert | an empty road
+img009_50	man in a green jacket against a yellow wall	a man in a green jacket | a yellow wall
+img011_52	woman in a white robe by a window in a dark room	a woman in a white robe | a window | a dark room
+img006_40	woman on a bed reading a newspaper wearing red high heels	a woman lying on a bed | a newspaper | red high heels
+img022_106	man on a bed with a laptop	a man sitting on a bed | a laptop computer
+img008_49	man sitting on a pile of books	a man sitting | a pile of books
+img015_73	spaceship over a city at night	a spaceship | a city skyline | night
+img036_168	people in black dresses dancing in a courtyard	a group of people dancing | black dresses | a courtyard
+img012_67	woman in front of a large clock in a room with flowers	a woman standing | a large clock | flowers
+img031_155	woman with short black hair in a black suit in front of a concrete building	a woman with short black hair | a black suit | a concrete building
+img005_37,img006_40,img023_107	woman bed white sheets	a woman | a bed | white sheets
+img007_41	bikini rooftop city	a woman in a bikini | a rooftop | a city

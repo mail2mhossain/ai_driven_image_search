@@ -130,6 +130,43 @@ pub fn read_query(text: &str, query: &str) -> Option<ParsedQuery> {
     })
 }
 
+/// The numbers written in a text, Bengali digits read as 0 to 9.
+fn numbers(text: &str) -> Vec<String> {
+    let ascii: String = text.chars().map(|c| if ('\u{09E6}'..='\u{09EF}').contains(&c) { char::from(b'0' + (c as u32 - 0x09E6) as u8) } else { c }).collect();
+    ascii.split(|c: char| !c.is_ascii_digit()).filter(|n| !n.is_empty()).map(str::to_owned).collect()
+}
+
+/// Keep of a model's reading of a query only what the query supports. A model asked to
+/// rephrase will sometimes add a name or a number of its own ("a birthday" becomes "a 5th
+/// birthday at Disneyland"), and the search would then look for that. A phrasing with a
+/// number the query does not have is dropped; so is one with a capitalised word the query
+/// does not have, when the query is in Latin letters and the two can be compared. Dates
+/// are not phrasings: "last year" rightly becomes numbers in `after` and `before`.
+pub fn guard(mut parsed: ParsedQuery, query: &str) -> ParsedQuery {
+    let known = numbers(query);
+    let latin = !query.chars().any(|c| c.is_alphabetic() && !c.is_ascii());
+    let lower = query.to_lowercase();
+    let invented = |text: &str| {
+        let name = |w: &str| {
+            let w = w.trim_matches(|c: char| !c.is_alphanumeric());
+            w.chars().count() > 1 && w.chars().next().is_some_and(char::is_uppercase) && !lower.contains(&w.to_lowercase())
+        };
+        numbers(text).iter().any(|n| !known.contains(n)) || (latin && text.split_whitespace().skip(1).any(name))
+    };
+    if invented(&parsed.visual_query) {
+        parsed.visual_query = query.trim().to_owned();
+    }
+    parsed.rewrites.retain(|r| !invented(r));
+    parsed.rewrites.truncate(2);
+    parsed.sub_queries.retain(|p| !invented(p));
+    parsed.sub_queries.truncate(3);
+    // One part is no split.
+    if parsed.sub_queries.len() < 2 {
+        parsed.sub_queries.clear();
+    }
+    parsed
+}
+
 /// Today as YYYY-MM-DD (UTC), so "last year" in a query can be turned into dates.
 fn today() -> String {
     let days = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() / 86_400).unwrap_or(0) as i64;
@@ -208,8 +245,9 @@ impl QueryRewriter for ApiEngine {
         let prompt = format!(
             "Someone typed this into the search box of a photo app, in English or Bengali: \"{query}\". Today is {today}. Reply with JSON only, with these keys. \
 visual_query: what the wanted pictures show, in English, leaving out dates and place names. \
-rewrites: up to three other English phrasings of visual_query. \
-sub_queries: the parts, in English, if the query asks for several separate things; otherwise an empty list. \
+rewrites: up to two other ways to say visual_query, each written like a one-sentence caption of such a picture. \
+sub_queries: if the query names several separate things that should all be in the picture (a person, what they wear, where they are), up to three of them, each a short English phrase; otherwise an empty list. \
+Never add a person, place, object, name or number that the query does not have. \
 after and before: dates as YYYY-MM-DD if the query names a time; otherwise empty strings. \
 place: the place name if one is given; otherwise an empty string. \
 kind: photo, screenshot, document or drawing if the query says which; otherwise an empty string.",
@@ -218,7 +256,7 @@ kind: photo, screenshot, document or drawing if the query says which; otherwise 
         let text_field = || json!({"type": "string"});
         let schema = object(json!({"visual_query": text_field(), "rewrites": strings(), "sub_queries": strings(), "after": text_field(), "before": text_field(), "place": text_field(), "kind": text_field()}));
         let (text, usage) = self.ask(&Ask { prompt: &prompt, images: &[], schema: Some(("query", schema)), max_tokens: 500 })?;
-        Ok(Understood { parsed: read_query(&text, query).ok_or_else(|| unreadable("the query"))?, provenance: self.provenance(), usage })
+        Ok(Understood { parsed: guard(read_query(&text, query).ok_or_else(|| unreadable("the query"))?, query), provenance: self.provenance(), usage })
     }
 }
 
@@ -244,6 +282,23 @@ mod tests {
         assert!(read_order("{\"order\":[]}", 3).is_none());
         let q = read_query(r#"{"visual_query":"children playing football","rewrites":["kids playing soccer"],"sub_queries":[],"after":"2025-01-01","before":"last year","place":"Dhaka","kind":""}"#, "x").unwrap();
         assert_eq!((q.visual_query.as_str(), q.after.as_deref(), q.before, q.place.as_deref(), q.kind), ("children playing football", Some("2025-01-01"), None, Some("Dhaka"), None));
+    }
+
+    #[test]
+    fn nothing_invented_gets_through() {
+        let said = |visual: &str, rewrites: &[&str], parts: &[&str]| ParsedQuery { visual_query: visual.into(), rewrites: rewrites.iter().map(|s| s.to_string()).collect(), sub_queries: parts.iter().map(|s| s.to_string()).collect(), ..ParsedQuery::default() };
+        // A number and a name the query does not have.
+        let g = guard(said("a birthday party", &["A child blowing out candles on a cake.", "A 5th birthday at Disneyland.", "Kids at a party in Paris."], &["a cake"]), "birthday party");
+        assert_eq!(g.rewrites, ["A child blowing out candles on a cake."]);
+        assert!(g.sub_queries.is_empty(), "one part is no split");
+        // The query's own number and name may be repeated; a fourth part is cut.
+        let g = guard(said("3 dogs with Rahim", &["Rahim with 3 dogs."], &["3 dogs", "Rahim", "a park", "a ball"]), "3 dogs with Rahim in the park with a ball");
+        assert_eq!((g.rewrites.len(), g.sub_queries.len()), (1, 3));
+        // Bengali digits are the same numbers; names cannot be compared across scripts.
+        let g = guard(said("3 children in Dhaka", &["Three children.", "7 children."], &[]), "৩টি শিশু");
+        assert_eq!((g.visual_query.as_str(), g.rewrites.as_slice()), ("3 children in Dhaka", ["Three children.".to_owned()].as_slice()));
+        // An invented number in the main wording: the typed query is searched.
+        assert_eq!(guard(said("2 cats", &[], &[]), "cats").visual_query, "cats");
     }
 
     #[test]

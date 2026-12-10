@@ -1,6 +1,7 @@
 //! Pure domain types and rules. No I/O and no model code.
 pub mod fusion;
 pub mod keywords;
+pub mod events;
 pub mod query;
 pub mod roles;
 
@@ -274,6 +275,8 @@ pub enum Stage {
     /// Sorting pictures into photos, screenshots, documents and graphics, from the vectors
     /// already made.
     Kinds,
+    /// Grouping dated pictures into events.
+    Events,
 }
 
 impl Progress {
@@ -339,6 +342,7 @@ pub struct WhyMatched {
     /// The detected object that matched, when it was not the whole picture.
     pub object: Option<String>,
     /// For "keywords": the passage that matched, the matched words between \u{2} and \u{3}.
+    /// For "event": the title of the event.
     pub snippet: Option<String>,
 }
 
@@ -363,6 +367,8 @@ pub struct SearchHit {
     pub caption: Option<String>,
     pub text: Option<String>,
     pub text_model: Option<String>,
+    /// The event the picture belongs to, if any.
+    pub event_id: Option<u32>,
 }
 
 /// How much of a folder a search could look at.
@@ -396,6 +402,32 @@ pub struct Filters {
     pub kind: Option<String>,
     /// Leave this kind out.
     pub not_kind: Option<String>,
+    /// Only the pictures of one event: "<folder id>:<event id>".
+    pub event: Option<String>,
+}
+
+/// A group of pictures taken together: a party, a day out, a trip.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+pub struct EventInfo {
+    pub folder_id: String,
+    pub event_id: u32,
+    /// Its dates and, when known, its place.
+    pub title: String,
+    pub place: Option<String>,
+    /// How many pictures, and what their captions and objects mostly are.
+    pub summary: String,
+    pub count: u32,
+    pub start: f64,
+    pub end: f64,
+    /// The thumbnail of one of its pictures.
+    pub cover: String,
+}
+
+impl EventInfo {
+    /// The value of `Filters::event` that limits a search to this event.
+    pub fn key(&self) -> String {
+        format!("{}:{}", self.folder_id, self.event_id)
+    }
 }
 
 impl Filters {
@@ -440,6 +472,24 @@ pub struct SearchResponse {
     pub visual_query: String,
     pub filters: Vec<AppliedFilter>,
     /// Something the user should know about how the query was read.
+    pub note: Option<String>,
+    /// The English the query was also searched as, when it was not typed in English.
+    pub english: Option<String>,
+    /// The separate things the query was split into, when it was.
+    pub parts: Vec<String>,
+    /// Events whose summary has every word of the query.
+    pub events: Vec<EventInfo>,
+}
+
+/// The top results put in a new order by a model that looked at them.
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+pub struct Reordered {
+    /// Positions in the list that was given, best first.
+    pub order: Vec<u32>,
+    /// The model that looked.
+    pub model: String,
+    pub seconds: f64,
+    /// Why the order is unchanged, when the model could not be asked.
     pub note: Option<String>,
 }
 

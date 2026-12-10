@@ -92,12 +92,12 @@ mod tests {
     fn both_profiles_have_every_file_the_app_loads() {
         for profile in [Profile::Standard, Profile::Light] {
             let m = Manifest::bundled();
-            for id in ["detector", "inst", "sem-image", "sem-text", "sem-tokenizer", "cap-vision", "cap-embed", "cap-encoder", "cap-decoder", "cap-tokenizer", "cap-text", "cap-text-tokenizer", "text-det", "text-rec"] {
+            for id in ["detector", "inst", "sem-image", "sem-text", "sem-tokenizer", "cap-vision", "cap-embed", "cap-encoder", "cap-decoder", "cap-tokenizer", "cap-text", "cap-text-tokenizer", "text-det", "text-rec", "tr-encoder", "tr-decoder", "tr-tokenizer"] {
                 let f = m.file(id, profile).unwrap();
                 assert_eq!(f.sha256.len(), 64);
                 assert!(f.url().starts_with("https://huggingface.co/"));
             }
-            assert_eq!(m.needed(profile).len(), 14);
+            assert_eq!(m.needed(profile).len(), 17);
             // The cut decoder is known, and not asked for.
             assert!(m.file("cap-dec-cache", profile).unwrap().optional);
         }

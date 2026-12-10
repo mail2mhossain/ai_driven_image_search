@@ -339,7 +339,11 @@ pub fn combine(parsed: &ParsedQuery, chosen: &Filters) -> (Filters, Vec<AppliedF
     } else if let Some(k) = &not_kind {
         chip("kind", format!("no {k}s"), !kind_chosen);
     }
-    (Filters { after, before, place, camera, kind, not_kind }, chips)
+    if chosen.event.is_some() {
+        // Whoever knows the event puts its title here.
+        chip("event", "one event".to_owned(), false);
+    }
+    (Filters { after, before, place, camera, kind, not_kind, event: chosen.event.clone() }, chips)
 }
 
 /// Today's date, from the clock, for "last year".

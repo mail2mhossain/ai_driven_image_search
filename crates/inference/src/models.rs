@@ -223,6 +223,7 @@ pub(crate) enum Model {
     Florence(crate::text_models::Florence),
     Reader(crate::text_models::Reader),
     Caption(crate::text_models::CaptionEncoder),
+    Translator(crate::text_models::Translator),
 }
 
 impl Model {
@@ -235,6 +236,7 @@ impl Model {
             Model::Florence(f) => f.signature(),
             Model::Reader(r) => r.signature(),
             Model::Caption(c) => c.signature(),
+            Model::Translator(t) => t.signature(),
             Model::Detector(d) => {
                 let raw = d.raw(&prep::test_picture(prep::DETECTOR_SIZE))?;
                 // Compared by direction, so put the scores and the boxes on one scale.

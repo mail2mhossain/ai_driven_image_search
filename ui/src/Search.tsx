@@ -17,13 +17,17 @@ import { ModelDownload, type ModelsState } from "./Models";
 
 type Mode = "text" | "image";
 type Source = { path: string } | { folder_id: string; asset_id: number };
-type Props = { folders: Folder[]; models: ModelsState; visible: boolean; versions: Record<string, number> };
+type Props = { folders: Folder[]; models: ModelsState; visible: boolean; versions: Record<string, number>; openEvent: string | null; onEventOpened: () => void };
+/** The top results in the order a vision model gave them, for the response they belong to. */
+type Reorder = { of: Response; order: number[]; model: string; seconds: number; note: string | null };
+/** Results a vision model may be asked to look at. */
+const RERANKED = 20;
 
 const LIMIT = 100;
 const TILE = 208;
 const EXTENSIONS = ["jpg", "jpeg", "png", "bmp", "webp", "heic", "heif"];
 
-export default function Search({ folders, models, visible, versions }: Props) {
+export default function Search({ folders, models, visible, versions, openEvent, onEventOpened }: Props) {
   const [mode, setMode] = useState<Mode>("text");
   const [scope, setScope] = useState<string[] | null>(null); // null: every folder
   const [text, setText] = useState("");
@@ -90,6 +94,49 @@ export default function Search({ folders, models, visible, versions }: Props) {
     else setFilters((f) => ({ ...f, [field]: null }));
   };
 
+  // Show one event: its pictures in the order they were taken, with nothing else asked.
+  const showEvent = (key: string) => {
+    const folder = key.slice(0, key.lastIndexOf(":"));
+    setMode("text");
+    setText("");
+    setAsked("");
+    setKeep([]);
+    setOpenKey(null);
+    setScope((s) => (s && !s.includes(folder) ? [...s, folder] : s));
+    setFilters({ event: key });
+  };
+  useEffect(() => {
+    if (!openEvent) return;
+    showEvent(openEvent);
+    onEventOpened();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openEvent]);
+
+  // With a vision model chosen for it in Settings, the first results are looked at and
+  // put in a better order. They are on screen first and move when the answer comes.
+  const [reorder, setReorder] = useState<Reorder | null>(null);
+  const textResponse = results.text;
+  useEffect(() => {
+    setReorder(null);
+    const r = textResponse;
+    if (!r || r.hits.length < 2 || !r.visual_query.trim()) return;
+    let current = true;
+    const top = r.hits.slice(0, RERANKED);
+    commands
+      .rerank(
+        r.english ?? r.visual_query,
+        top.map((h) => h.folder_id),
+        top.map((h) => h.asset_id),
+      )
+      .then((x) => {
+        if (current && x) setReorder({ of: r, order: x.order, model: x.model, seconds: x.seconds ?? 0, note: x.note });
+      })
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [textResponse]);
+
   const choose = useCallback((next: Source) => {
     setMode("image");
     setSource(next);
@@ -130,6 +177,8 @@ export default function Search({ folders, models, visible, versions }: Props) {
 
   const ready = mode === "text" ? models.models?.text_ready : models.models?.image_ready || models.models?.text_ready;
   const response = results[mode];
+  const reordered = mode === "text" && response && reorder?.of === response ? reorder : null;
+  const hits = !response ? [] : reordered ? [...reordered.order.map((i) => response.hits[i]).filter(Boolean), ...response.hits.slice(reordered.order.length)] : response.hits;
   const opened = response?.hits.find((h) => `${h.folder_id}:${h.asset_id}` === openKey) ?? null;
   const modeButton = (m: Mode, label: string) => (
     <button onClick={() => setMode(m)} aria-pressed={mode === m} className={`rounded-md px-3 py-1.5 ${mode === m ? "bg-accent font-semibold text-accent-ink" : "text-soft hover:bg-ink/5"}`}>
@@ -189,7 +238,7 @@ export default function Search({ folders, models, visible, versions }: Props) {
         <div className="min-h-0 flex-1 overflow-y-auto">
           {!ready && <div className="px-4">{models.models ? <ModelDownload state={models} /> : null}</div>}
           {ready && available.length === 0 && <p className="p-8 text-center text-soft">Add a folder of pictures on the Folders screen to search it.</p>}
-          {ready && response && <Notes response={response} folders={folders} mode={mode} busy={busy} onRemove={removeFilter} />}
+          {ready && response && <Notes response={response} folders={folders} mode={mode} busy={busy} onRemove={removeFilter} reordered={reordered} onEvent={showEvent} />}
           {ready && !response && !busy && available.length > 0 && (
             <p className="p-8 text-center text-soft">
               {mode === "text" ? "Type what the picture shows: a place, a thing, a moment. Bengali and English both work." : "Choose a picture to find the same object, the same place or the same kind of scene."}
@@ -198,14 +247,14 @@ export default function Search({ folders, models, visible, versions }: Props) {
           {ready && !response && busy && <p className="p-8 text-center text-soft">Searching… the first search after starting the app waits for the model to load.</p>}
           {ready && response && (
             <div className="grid gap-3 p-4" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${TILE}px, 1fr))` }}>
-              {response.hits.map((h) => (
+              {hits.map((h) => (
                 <Result key={`${h.folder_id}:${h.asset_id}`} hit={h} mode={mode} open={opened === h} onOpen={() => setOpenKey(opened === h ? null : `${h.folder_id}:${h.asset_id}`)} folder={folders.length > 1 ? folders.find((f) => f.id === h.folder_id)?.display_name : undefined} onSimilar={() => choose({ folder_id: h.folder_id, asset_id: h.asset_id })} />
               ))}
             </div>
           )}
           {ready && response && response.hits.length === 0 && !response.coverage.every((c) => c.excluded) && <p className="p-8 text-center text-soft">Nothing was found.</p>}
         </div>
-        {opened && <Detail hit={opened} phrase={mode === "text" ? (response?.visual_query ?? "") : ""} folder={folders.find((f) => f.id === opened.folder_id)?.display_name} onClose={() => setOpenKey(null)} />}
+        {opened && <Detail hit={opened} onEvent={opened.event_id != null && filters.event !== `${opened.folder_id}:${opened.event_id}` ? () => showEvent(`${opened.folder_id}:${opened.event_id}`) : undefined} phrase={mode === "text" ? (response?.english ?? response?.visual_query ?? "") : ""} folder={folders.find((f) => f.id === opened.folder_id)?.display_name} onClose={() => setOpenKey(null)} />}
       </div>
     </div>
   );
@@ -241,7 +290,7 @@ function Scope({ folders, ids, onChange }: { folders: Folder[]; ids: string[]; o
 }
 
 /** What the search covered: folders still being indexed, and folders left out with the reason. */
-function Notes({ response, folders, mode, busy, onRemove }: { response: Response; folders: Folder[]; mode: Mode; busy: boolean; onRemove: (field: string, fromQuery: boolean) => void }) {
+function Notes({ response, folders, mode, busy, onRemove, reordered, onEvent }: { response: Response; folders: Folder[]; mode: Mode; busy: boolean; onRemove: (field: string, fromQuery: boolean) => void; reordered: Reorder | null; onEvent: (key: string) => void }) {
   const name = (id: string) => folders.find((f) => f.id === id)?.display_name ?? id;
   const notes: { text: string; warn: boolean }[] = [];
   for (const c of response.coverage) {
@@ -272,6 +321,22 @@ function Notes({ response, folders, mode, busy, onRemove }: { response: Response
         </p>
       )}
       {response.note && <p className="text-warn">{response.note}</p>}
+      {mode === "text" && response.english && <p className="selectable">Also searched in English as “{response.english}”.</p>}
+      {mode === "text" && response.parts.length > 1 && <p className="selectable">Each part was also searched on its own: {response.parts.join(" · ")}.</p>}
+      {reordered && <p className={reordered.note ? "text-warn" : ""}>{reordered.note ?? `The first ${reordered.order.length} were put in order by ${reordered.model} after looking at them (${reordered.seconds.toFixed(1)} s).`}</p>}
+      {mode === "text" && response.events.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-2">
+          {response.events.map((e) => (
+            <button key={`${e.folder_id}:${e.event_id}`} onClick={() => onEvent(`${e.folder_id}:${e.event_id}`)} title="Show the pictures of this event" className="flex max-w-md items-center gap-3 rounded-lg border border-line bg-panel p-1.5 pr-3 text-left hover:border-accent">
+              {e.cover && <img src={convertFileSrc(e.cover)} alt="" draggable={false} className="h-12 w-12 shrink-0 rounded object-cover" />}
+              <span className="min-w-0">
+                <span className="block truncate font-semibold text-ink">Event: {e.title}</span>
+                <span className="block truncate text-sm">{e.summary}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
       {notes.map((n) => (
         <p key={n.text} className={n.warn ? "text-warn" : ""}>
           {n.text}
@@ -357,7 +422,7 @@ function FilterBar({ facets, filters, onChange }: { facets: Facets; filters: Fil
   );
 }
 
-const listName: Record<string, string> = { filters: "passes the filters", words: "what the picture shows", caption: "its description", keywords: "words in its description or text", object: "same object or place", scene: "same kind of scene" };
+const listName: Record<string, string> = { parts: "its parts, each on its own", event: "its event matches the query", filters: "passes the filters", words: "what the picture shows", caption: "its description", keywords: "words in its description or text", object: "same object or place", scene: "same kind of scene" };
 
 /** A passage from the keyword index: the matched words arrive between two control characters. */
 function Snippet({ text }: { text: string }) {
@@ -380,7 +445,7 @@ function Snippet({ text }: { text: string }) {
 const modelName = (m: string) => (m.startsWith("local/") ? "Florence-2 and the text reader, on this PC" : m.replace("/", ": "));
 
 /** One result in full: its description, the text read in it, and why it was found. */
-function Detail({ hit, phrase, folder, onClose }: { hit: Hit; phrase: string; folder: string | undefined; onClose: () => void }) {
+function Detail({ hit, phrase, folder, onClose, onEvent }: { hit: Hit; phrase: string; folder: string | undefined; onClose: () => void; onEvent?: () => void }) {
   const name = hit.rel_path.slice(hit.rel_path.lastIndexOf("/") + 1);
   // A result that came without a box is pointed at when it is opened: that takes a second
   // or two per picture, too long to do for every result.
@@ -454,6 +519,11 @@ function Detail({ hit, phrase, folder, onClose }: { hit: Hit; phrase: string; fo
           ))}
         </ul>
       </div>
+      {onEvent && (
+        <button onClick={onEvent} className="rounded-md border border-line px-3 py-1.5 hover:bg-ink/5">
+          More from this event
+        </button>
+      )}
       <button onClick={() => commands.revealInExplorer(hit.folder_id, hit.rel_path)} className="rounded-md border border-line px-3 py-1.5 hover:bg-ink/5">
         Show the file
       </button>

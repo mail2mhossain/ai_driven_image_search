@@ -277,9 +277,77 @@ pub fn index_folder(folder_id: &str, root: &Path, index_dir: &Path, options: &Op
             on_progress(&progress);
         })?;
     }
+    if !control.cancelled() {
+        event_stage(&mut ix, &mut progress, on_progress).inspect_err(|e| {
+            progress.state = RunState::Failed;
+            progress.message = Some(format!("{e:#}"));
+            on_progress(&progress);
+        })?;
+    }
     progress.state = if control.cancelled() { RunState::Cancelled } else { RunState::Done };
     on_progress(&progress);
     Ok(progress)
+}
+
+/// Group the dated pictures into events and write each event's summary. Nothing here needs
+/// a model. The whole folder is grouped again, which takes well under a second for 50,000
+/// pictures, but only when its dated pictures, their places or their captions have changed.
+fn event_stage(ix: &mut IndexDb, progress: &mut Progress, on_progress: &mut dyn FnMut(&Progress)) -> Result<()> {
+    use smriti_core::events;
+    let dated = ix.dated()?;
+    let texts = ix.captions_and_classes()?;
+    // What the events are made from, as one number: a change in any of it groups again.
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(events::VERSION.as_bytes());
+    for d in &dated {
+        hasher.update(&d.asset_id.to_le_bytes());
+        hasher.update(&d.taken_at.to_le_bytes());
+        hasher.update(d.city.as_bytes());
+        if let Some((caption, classes)) = texts.get(&d.asset_id) {
+            hasher.update(&(caption.len() as u32).to_le_bytes());
+            hasher.update(&(classes.len() as u32).to_le_bytes());
+        }
+    }
+    let key = hasher.finalize().to_hex().to_string();
+    if ix.meta("events_key")?.as_deref() == Some(&key) {
+        return Ok(());
+    }
+    progress.stage = Stage::Events;
+    on_progress(progress);
+    let mut new = Vec::new();
+    for g in events::group(&dated) {
+        let captions = g.assets.iter().filter_map(|id| texts.get(id)).map(|(caption, _)| caption.as_str());
+        let words = events::top_words(captions, 6);
+        // Object classes by the number of pictures they are in.
+        let mut classes: HashMap<&str, usize> = HashMap::new();
+        for (_, list) in g.assets.iter().filter_map(|id| texts.get(id)) {
+            list.split(", ").filter(|c| !c.is_empty()).for_each(|c| *classes.entry(c).or_default() += 1);
+        }
+        let mut classes: Vec<(&str, usize)> = classes.into_iter().filter(|(_, n)| 10 * n >= g.assets.len()).collect();
+        classes.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        let objects: Vec<String> = classes.into_iter().take(4).map(|(c, _)| c.to_owned()).collect();
+        let dates = events::dates(g.start, g.end);
+        // The names of the place, Bengali ones included, come from a picture taken there.
+        let city = g.place.as_deref().and_then(|p| p.split(", ").next()).unwrap_or("");
+        let sample = dated.iter().find(|d| g.assets.contains(&d.asset_id) && !d.country.is_empty() && (d.city == city || d.country == city)).map(|d| d.asset_id);
+        new.push(smriti_store::NewEvent {
+            start_at: g.start,
+            end_at: g.end,
+            title: match &g.place {
+                Some(place) => format!("{dates} · {place}"),
+                None => dates,
+            },
+            summary: events::summary(g.assets.len(), &words, &objects),
+            place_names: match sample {
+                Some(id) => ix.place_names(id)?,
+                None => String::new(),
+            },
+            place: g.place,
+            assets: g.assets,
+        });
+    }
+    ix.replace_events(&new)?;
+    ix.set_meta("events_key", &key)
 }
 
 /// What a run may use besides the folder itself.

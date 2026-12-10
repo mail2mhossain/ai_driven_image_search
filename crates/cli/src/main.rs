@@ -20,6 +20,11 @@
 //!   smriti-cli similar <id[,id]> <image> [scene weight 0..1] [x1,y1,x2,y2]   search by image
 //!   smriti-cli eval <id> [gold file]        the gold set: recall@10 and MRR per type
 //!   smriti-cli eval-text <id> [gold file]   the gold set's text queries under each combination of the three lists
+//!   smriti-cli eval-english <id> [gold file]   the Bengali queries with and without their English version
+//!   smriti-cli eval-parts <id> [file]       compound queries with and without their parts (eval/compound.tsv)
+//!   smriti-cli search-parts <id[,id]> <text> <part | part>   search by text with the parts given by hand
+//!   smriti-cli translate <text>...          Bengali to English with the model on this PC
+//!   smriti-cli events <id[,id]>             the events of a folder
 //!   smriti-cli captions <id>                every caption and text in a folder's index
 //!   smriti-cli kinds <id>                   each picture's kind (photo, screenshot, document, graphic) and margin
 //!   smriti-cli facets <id[,id]>             the years, places, cameras and kinds to filter by
@@ -156,6 +161,11 @@ fn main() -> Result<()> {
             search::similar(profile, use_gpu, arg(1)?, Path::new(arg(2)?), args.get(3).map_or(Ok(0.5), |s| s.parse())?, region, 20)?
         }
         Some("eval") => search::eval(profile, use_gpu, arg(1)?, Path::new(args.get(2).map_or("eval/gold.tsv", String::as_str)))?,
+        Some("eval-english") => search::eval_english(profile, use_gpu, arg(1)?, Path::new(args.get(2).map_or("eval/gold.tsv", String::as_str)))?,
+        Some("eval-parts") => search::eval_parts(profile, use_gpu, arg(1)?, Path::new(args.get(2).map_or("eval/compound.tsv", String::as_str)))?,
+        Some("search-parts") => search::text_parts(profile, use_gpu, arg(1)?, arg(2)?, arg(3)?, 20)?,
+        Some("translate") => search::translate(profile, use_gpu, &args[1..])?,
+        Some("events") => search::events(arg(1)?)?,
         Some("eval-text") => search::eval_text(profile, use_gpu, arg(1)?, Path::new(args.get(2).map_or("eval/gold.tsv", String::as_str)))?,
         Some("captions") => {
             let store = store()?;

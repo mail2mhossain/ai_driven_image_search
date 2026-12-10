@@ -217,11 +217,12 @@ sha256 = "cb9140fae3ac5122c972d37adf83e1248471a38147ad76f8215c8872c6fd8322"
 
 [[file]]
 role = "bengali to english translation, encoder"
-profile = "candidate"
+profile = "both"
 repo = "fintutto/opus-mt-bn-en"
 revision = "48aa28b71a66432f5224021cefd2c0742c3b2a40"
 path = "onnx/encoder_model_quantized.onnx"
 local = "opus-mt-bn-en/onnx/encoder_model_quantized.onnx"
+id = "tr-encoder"
 size = 52180893
 sha256 = "571a2225174b782b0fa44cb6f54f4cf49d7a42f621eec474ef3f14063eb9653b"
 precision = "int8"
@@ -230,16 +231,28 @@ note = "community export of Helsinki-NLP/opus-mt-bn-en (Apache 2.0); re-export o
 
 [[file]]
 role = "bengali to english translation, decoder"
-profile = "candidate"
+profile = "both"
 repo = "fintutto/opus-mt-bn-en"
 revision = "48aa28b71a66432f5224021cefd2c0742c3b2a40"
 path = "onnx/decoder_model_merged_quantized.onnx"
 local = "opus-mt-bn-en/onnx/decoder_model_merged_quantized.onnx"
+id = "tr-decoder"
 size = 92369400
 sha256 = "ce8054e776141e736b6917a1f94a6ffb5743842f8486553d6972106db45bad6c"
 precision = "int8"
 runs_on = "cpu"
 note = "median 36 ms per query; tokenizer.json needs its empty normaliser replaced by NFKC"
+
+[[file]]
+role = "bengali to english translation, tokenizer"
+profile = "both"
+repo = "fintutto/opus-mt-bn-en"
+revision = "48aa28b71a66432f5224021cefd2c0742c3b2a40"
+path = "tokenizer.json"
+local = "opus-mt-bn-en/tokenizer.json"
+id = "tr-tokenizer"
+size = 6932549
+sha256 = "2e3af7dbff784e58a97cc2d66b677d38652fd716df89279a68d9a08727cd818e"
 
 [[file]]
 role = "text detector"

@@ -620,6 +620,120 @@ impl CaptionEncoder {
     }
 }
 
+// ---- Bengali to English --------------------------------------------------------------------
+
+/// opus-mt-bn-en (Marian): the token every answer starts from, which is never an answer
+/// itself, and the token that ends one. From the model's config.json.
+const TR_START: i64 = 63596;
+const TR_EOS: i64 = 0;
+const TR_HEADS: usize = 8;
+const TR_HEAD_WIDTH: usize = 64;
+/// A query is a few words. The cuts only stop a text that is not a query.
+const TR_TOKENS_IN: usize = 96;
+const TR_TOKENS_OUT: usize = 64;
+const TR_TEST_TEXT: &str = "সৈকতে একটি কুকুর দৌড়াচ্ছে";
+
+/// A Bengali query to English, on the processor: the 8-bit files answer in tens of
+/// milliseconds there.
+pub(crate) struct Translator {
+    encoder: Session,
+    decoder: Session,
+    tokenizer: Tokenizer,
+    /// The decoder's inputs that hold its memory of earlier steps.
+    pasts: Vec<String>,
+}
+
+impl Translator {
+    pub fn open(rt: &Runtime, encoder: &Path, decoder: &Path, tokenizer_path: &Path) -> Result<Translator> {
+        // This export's tokenizer.json has an empty "Precompiled" normaliser, which the
+        // tokenizers crate refuses. NFKC stands in for SentencePiece's own normalisation.
+        let mut json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(tokenizer_path).with_context(|| format!("read {}", tokenizer_path.display()))?)?;
+        if json["normalizer"]["precompiled_charsmap"].is_null() {
+            json["normalizer"] = serde_json::json!({"type": "NFKC"});
+        }
+        let tokenizer = Tokenizer::from_bytes(serde_json::to_vec(&json)?).map_err(|e| anyhow::anyhow!("load {}: {e}", tokenizer_path.display()))?;
+        let encoder = open(rt, encoder, Device::Cpu, &[])?;
+        let decoder = open(rt, decoder, Device::Cpu, &[])?;
+        let pasts = decoder.inputs().iter().map(|i| i.name().to_string()).filter(|n| n.starts_with("past_key_values")).collect();
+        Ok(Translator { encoder, decoder, tokenizer, pasts })
+    }
+
+    /// What the encoder makes of a text, and how many tokens the text is.
+    fn read(&mut self, text: &str) -> Result<(DynValue, usize)> {
+        let mut ids: Vec<i64> = self.tokenizer.encode(text.trim(), true).map_err(|e| anyhow::anyhow!("tokenize: {e}"))?.get_ids().iter().map(|&x| x as i64).collect();
+        ids.retain(|&id| id != TR_EOS);
+        ids.truncate(TR_TOKENS_IN - 1);
+        ids.push(TR_EOS);
+        let n = ids.len();
+        let mut out = self.encoder.run(ort::inputs!["input_ids" => Tensor::from_array(([1usize, n], ids)).map_err(err)?, "attention_mask" => Tensor::from_array(([1usize, n], vec![1i64; n])).map_err(err)?]).map_err(err)?;
+        Ok((out.remove("last_hidden_state").context("the translation encoder returned nothing")?, n))
+    }
+
+    /// The English for a Bengali text, without a closing full stop.
+    pub fn translate(&mut self, text: &str) -> Result<String> {
+        let (memory, n) = self.read(text)?;
+        let mask = Tensor::from_array(([1usize, n], vec![1i64; n])).map_err(err)?.into_dyn();
+        let mut past: HashMap<String, DynValue> = HashMap::new();
+        for name in &self.pasts {
+            past.insert(name.clone(), Tensor::<f32>::from_array(([1usize, TR_HEADS, 0, TR_HEAD_WIDTH], Vec::<f32>::new())).map_err(err)?.into_dyn());
+        }
+        let (mut written, mut last) = (Vec::<u32>::new(), TR_START);
+        for step in 0..TR_TOKENS_OUT {
+            let mut inputs: Inputs = vec![
+                ("input_ids".into(), Tensor::from_array(([1usize, 1], vec![last])).map_err(err)?.into_dyn().into()),
+                ("encoder_attention_mask".into(), mask.view().into()),
+                ("encoder_hidden_states".into(), memory.view().into()),
+                ("use_cache_branch".into(), Tensor::from_array(([1usize], vec![step > 0])).map_err(err)?.into_dyn().into()),
+            ];
+            for name in &self.pasts {
+                inputs.push((name.clone().into(), past[name].view().into()));
+            }
+            let mut outputs = self.decoder.run(inputs).map_err(err)?;
+            let best = {
+                let (shape, logits) = floats(&outputs["logits"])?;
+                let vocab = *shape.last().context("the translation decoder returned nothing")? as usize;
+                let row = &logits[logits.len() - vocab..];
+                // Three tokens the same in a row is a model that will not stop.
+                let stuck = matches!(written[..], [.., a, b] if a == b).then(|| written[written.len() - 1] as usize);
+                row.iter().enumerate().filter(|(k, _)| *k as i64 != TR_START && Some(*k) != stuck).max_by(|a, b| a.1.total_cmp(b.1)).map(|(k, _)| k as i64).context("the translation decoder returned nothing")?
+            };
+            let mut fresh = Vec::new();
+            for name in &self.pasts {
+                // What the decoder keeps about the Bengali text is made by the first step
+                // and comes back empty afterwards.
+                if step > 0 && name.contains(".encoder.") {
+                    continue;
+                }
+                let made = name.replace("past_key_values", "present");
+                fresh.push((name.clone(), outputs.remove(made.as_str()).with_context(|| format!("the translation decoder gave no {made}"))?));
+            }
+            drop(outputs);
+            past.extend(fresh);
+            if best == TR_EOS {
+                break;
+            }
+            written.push(best as u32);
+            last = best;
+        }
+        let english = self.tokenizer.decode(&written, true).map_err(|e| anyhow::anyhow!("decode: {e}"))?;
+        Ok(english.trim().trim_end_matches(['.', '!', '?', '\u{964}']).trim().to_owned())
+    }
+
+    /// The encoder's answer to the test text, averaged over its tokens.
+    pub fn signature(&mut self) -> Result<Vec<f32>> {
+        let (memory, _) = self.read(TR_TEST_TEXT)?;
+        let (shape, data) = blob(&memory)?;
+        let (tokens, width) = (shape[1], shape[2]);
+        let mut mean = vec![0f32; width];
+        for row in data.chunks_exact(width) {
+            for (m, x) in mean.iter_mut().zip(row) {
+                *m += x / tokens as f32;
+            }
+        }
+        Ok(mean)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

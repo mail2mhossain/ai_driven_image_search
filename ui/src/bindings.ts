@@ -79,6 +79,15 @@ export const commands = {
 	 * the session. With the engine on this PC the phrase must be in English.
 	 */
 	pointAt: (folderId: string, assetId: number, phrase: string, options?: InvokeOptions) => __TAURI_INVOKE<((number | null)[])[]>("point_at", { folderId, assetId, phrase }, options),
+	/** The events of the given folders, newest first. */
+	events: (folderIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<EventInfo_Serialize[]>("events", { folderIds }, options),
+	/**
+	 * Put the top results of a text search in the order a vision model gives them after
+	 * looking at their thumbnails. None when no engine is chosen for this in Settings, which
+	 * is the default. The results are shown before this is asked for, and move afterwards.
+	 * The thumbnails leave the PC, so every folder they come from must be confirmed for sending.
+	 */
+	rerank: (query: string, folderIds: string[], assetIds: number[], options?: InvokeOptions) => __TAURI_INVOKE<Reordered_Serialize | null>("rerank", { query, folderIds, assetIds }, options),
 	/** Open a query picture: a small copy for the window to show, and the objects found in it. */
 	openQueryPicture: (query: ImageQuery_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<QueryPicture>("open_query_picture", { query }, options),
 	/** Search by image in the given folders. */
@@ -314,6 +323,41 @@ export type Engines_Serialize = {
 	rerank: Choice,
 };
 
+/**  A group of pictures taken together: a party, a day out, a trip. */
+export type EventInfo = EventInfo_Serialize | EventInfo_Deserialize;
+
+/**  A group of pictures taken together: a party, a day out, a trip. */
+export type EventInfo_Deserialize = {
+	folder_id: string,
+	event_id: number,
+	/**  Its dates and, when known, its place. */
+	title: string,
+	place?: string | null,
+	/**  How many pictures, and what their captions and objects mostly are. */
+	summary: string,
+	count: number,
+	start: number | null,
+	end: number | null,
+	/**  The thumbnail of one of its pictures. */
+	cover: string,
+};
+
+/**  A group of pictures taken together: a party, a day out, a trip. */
+export type EventInfo_Serialize = {
+	folder_id: string,
+	event_id: number,
+	/**  Its dates and, when known, its place. */
+	title: string,
+	place: string | null,
+	/**  How many pictures, and what their captions and objects mostly are. */
+	summary: string,
+	count: number,
+	start: number | null,
+	end: number | null,
+	/**  The thumbnail of one of its pictures. */
+	cover: string,
+};
+
 /**  One value a filter can take, with how many pictures have it. */
 export type FacetValue = {
 	value: string,
@@ -351,6 +395,8 @@ export type Filters_Deserialize = {
 	kind?: string | null,
 	/**  Leave this kind out. */
 	not_kind?: string | null,
+	/**  Only the pictures of one event: "<folder id>:<event id>". */
+	event?: string | null,
 };
 
 /**  What a search is limited to. Every field is optional; an empty one limits nothing. */
@@ -367,6 +413,8 @@ export type Filters_Serialize = {
 	kind: string | null,
 	/**  Leave this kind out. */
 	not_kind: string | null,
+	/**  Only the pictures of one event: "<folder id>:<event id>". */
+	event: string | null,
 };
 
 export type Folder = Folder_Serialize | Folder_Deserialize;
@@ -662,6 +710,31 @@ export type QueryPicture = {
 	objects: Detection[],
 };
 
+/**  The top results put in a new order by a model that looked at them. */
+export type Reordered = Reordered_Serialize | Reordered_Deserialize;
+
+/**  The top results put in a new order by a model that looked at them. */
+export type Reordered_Deserialize = {
+	/**  Positions in the list that was given, best first. */
+	order: number[],
+	/**  The model that looked. */
+	model: string,
+	seconds: number | null,
+	/**  Why the order is unchanged, when the model could not be asked. */
+	note?: string | null,
+};
+
+/**  The top results put in a new order by a model that looked at them. */
+export type Reordered_Serialize = {
+	/**  Positions in the list that was given, best first. */
+	order: number[],
+	/**  The model that looked. */
+	model: string,
+	seconds: number | null,
+	/**  Why the order is unchanged, when the model could not be asked. */
+	note: string | null,
+};
+
 /**
  *  A job whose engine is chosen in Settings. Detection and the two embeddings are not here:
  *  they always run on this PC, so a folder is searchable with no network.
@@ -718,6 +791,8 @@ export type SearchHit_Deserialize = {
 	caption?: string | null,
 	text?: string | null,
 	text_model?: string | null,
+	/**  The event the picture belongs to, if any. */
+	event_id?: number | null,
 };
 
 export type SearchHit_Serialize = {
@@ -740,6 +815,8 @@ export type SearchHit_Serialize = {
 	caption: string | null,
 	text: string | null,
 	text_model: string | null,
+	/**  The event the picture belongs to, if any. */
+	event_id: number | null,
 };
 
 export type SearchResponse = SearchResponse_Serialize | SearchResponse_Deserialize;
@@ -753,6 +830,12 @@ export type SearchResponse_Deserialize = {
 	filters: AppliedFilter[],
 	/**  Something the user should know about how the query was read. */
 	note?: string | null,
+	/**  The English the query was also searched as, when it was not typed in English. */
+	english?: string | null,
+	/**  The separate things the query was split into, when it was. */
+	parts: string[],
+	/**  Events whose summary has every word of the query. */
+	events: EventInfo_Deserialize[],
 };
 
 export type SearchResponse_Serialize = {
@@ -764,6 +847,12 @@ export type SearchResponse_Serialize = {
 	filters: AppliedFilter[],
 	/**  Something the user should know about how the query was read. */
 	note: string | null,
+	/**  The English the query was also searched as, when it was not typed in English. */
+	english: string | null,
+	/**  The separate things the query was split into, when it was. */
+	parts: string[],
+	/**  Events whose summary has every word of the query. */
+	events: EventInfo_Serialize[],
 };
 
 export type Settings = Settings_Serialize | Settings_Deserialize;
@@ -845,7 +934,9 @@ export type Stage =
  *  Sorting pictures into photos, screenshots, documents and graphics, from the vectors
  *  already made.
  */
-"kinds";
+"kinds" | 
+/**  Grouping dated pictures into events. */
+"events";
 
 /**  What one request used. Zero for a model on this PC. */
 export type Usage = {
@@ -884,7 +975,10 @@ export type WhyMatched_Deserialize = {
 	score: number | null,
 	/**  The detected object that matched, when it was not the whole picture. */
 	object?: string | null,
-	/**  For "keywords": the passage that matched, the matched words between \u{2} and \u{3}. */
+	/**
+	 *  For "keywords": the passage that matched, the matched words between \u{2} and \u{3}.
+	 *  For "event": the title of the event.
+	 */
 	snippet?: string | null,
 };
 
@@ -901,7 +995,10 @@ export type WhyMatched_Serialize = {
 	score: number | null,
 	/**  The detected object that matched, when it was not the whole picture. */
 	object: string | null,
-	/**  For "keywords": the passage that matched, the matched words between \u{2} and \u{3}. */
+	/**
+	 *  For "keywords": the passage that matched, the matched words between \u{2} and \u{3}.
+	 *  For "event": the title of the event.
+	 */
 	snippet: string | null,
 };
 
