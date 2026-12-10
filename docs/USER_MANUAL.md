@@ -142,6 +142,7 @@ For advanced use. An API can make a second set of numbers for the pictures of a 
 
 - **Describe pictures and read the text in them**: switch off to skip the slowest step of a scan. What is already written is kept.
 - **Standard** or **Light**: the set of models. The one suggested for this PC is marked.
+- **Models folder**: where the model files are kept and downloaded to. **Change…** chooses another folder, for example one on a larger drive or one that already holds the models. Files are not moved; whatever the chosen folder lacks is offered for download. **Use the default folder** goes back to the folder Smriti makes for itself, which the page names.
 - **Verify files** checks the downloaded files and deletes any that are damaged, so they can be downloaded again.
 - **Delete files** removes the downloaded models. Indexes are kept; search stops until the files are downloaded again.
 - **Objects kept per picture**: more finds smaller things and makes the index larger.
@@ -194,6 +195,8 @@ What is sent, when an API is chosen:
 ## Problems and answers
 
 **The search box is replaced by "Search needs its models".** The models are not downloaded yet, or the download was stopped. Press **Continue the download**.
+
+**The models are on the PC, and Smriti still asks to download them.** They are in another folder than the one Smriti looks in. Open **Settings**, **Models**, and under **Models folder** press **Change…** and choose the folder that holds them.
 
 **The first search is slow.** The models are loaded at the first search after the app starts. Later searches are faster.
 

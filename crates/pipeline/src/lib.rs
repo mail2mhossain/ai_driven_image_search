@@ -253,6 +253,9 @@ pub fn index_folder(folder_id: &str, root: &Path, index_dir: &Path, options: &Op
     })?;
 
     progress.scanning = false;
+    // However the run ends, the models only a scan uses are closed: together they hold
+    // several gigabytes, and search needs none of them.
+    let _released = Released(options.engine);
     if let (Some(engine), Some(spaces)) = (options.engine, spaces.as_mut())
         && !control.cancelled()
     {
@@ -288,6 +291,22 @@ pub fn index_folder(folder_id: &str, root: &Path, index_dir: &Path, options: &Op
     progress.state = if control.cancelled() { RunState::Cancelled } else { RunState::Done };
     on_progress(&progress);
     Ok(progress)
+}
+
+/// The models only a scan uses.
+const SCAN_ONLY: [Kind; 3] = [Kind::Detector, Kind::Describer, Kind::Reader];
+/// The models of the stages before the describing one. Search by image loads them again.
+const PICTURE_MODELS: [Kind; 3] = [Kind::SemImage, Kind::Detector, Kind::Inst];
+
+struct Released<'a>(Option<&'a Engine>);
+
+impl Drop for Released<'_> {
+    fn drop(&mut self) {
+        if let Some(engine) = self.0 {
+            engine.release(&SCAN_ONLY);
+            engine.release(&PICTURE_MODELS);
+        }
+    }
 }
 
 /// Group the dated pictures into events and write each event's summary. Nothing here needs
@@ -720,6 +739,11 @@ fn text_stage(ix: &mut IndexDb, root: &Path, engine: Option<&Engine>, describer:
     }
     progress.stage = Stage::Text;
     on_progress(progress);
+    // The describing models are the largest. The picture models have done their work in
+    // this run and are closed first, so the two sets are not in memory together.
+    if let Some(engine) = engine {
+        engine.release(&PICTURE_MODELS);
+    }
 
     let embed = |caption: &str| -> std::result::Result<Option<Vec<f32>>, String> {
         match encoder.filter(|_| !caption.trim().is_empty()) {

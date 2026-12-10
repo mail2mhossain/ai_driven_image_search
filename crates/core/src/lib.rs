@@ -667,11 +667,14 @@ pub struct Settings {
     pub spaces: ActiveSpaces,
     /// Scan a folder again by itself when pictures in it are added, changed, moved or deleted.
     pub watch_folders: bool,
+    /// The folder the model files are kept in and downloaded to. None: the `models` folder
+    /// in the app's own data folder.
+    pub models_folder: Option<String>,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { graphics_use: GraphicsUse::Auto, selected_folder: None, window: None, profile: None, max_objects: MAX_OBJECTS as u32, engines: Engines::default(), spending_limit_usd: 5.0, cpu_threads: 0, send_query_text: false, store_gps: true, describe: true, spaces: ActiveSpaces::default(), watch_folders: true }
+        Settings { graphics_use: GraphicsUse::Auto, selected_folder: None, window: None, profile: None, max_objects: MAX_OBJECTS as u32, engines: Engines::default(), spending_limit_usd: 5.0, cpu_threads: 0, send_query_text: false, store_gps: true, describe: true, spaces: ActiveSpaces::default(), watch_folders: true, models_folder: None }
     }
 }
 

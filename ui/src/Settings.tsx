@@ -1,4 +1,5 @@
 import { getVersion } from "@tauri-apps/api/app";
+import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState } from "react";
 import {
   commands,
@@ -72,7 +73,7 @@ export default function SettingsScreen({
 }: {
   settings: Settings;
   models: ModelsState;
-  onChange: (s: Settings) => void;
+  onChange: (s: Settings) => Promise<unknown> | void;
   folders: Folder[];
   progress: Record<string, Progress>;
   onBuildSpace: (folderId: string, space: string, overLimit: boolean) => void;
@@ -85,6 +86,24 @@ export default function SettingsScreen({
   useEffect(() => {
     commands.licenceTexts().then(setTexts);
   }, []);
+  // Where the model files are kept, and who decided it: "own", "chosen" or "environment".
+  const [modelsFolder, setModelsFolder] = useState<[string, string, string] | null>(null);
+  const [folderProblem, setFolderProblem] = useState<string | null>(null);
+  useEffect(() => {
+    commands.modelsFolder().then(setModelsFolder);
+  }, [settings.models_folder]);
+  const moveModels = async (folder: string | null) => {
+    setFolderProblem(null);
+    try {
+      await onChange({ ...settings, models_folder: folder });
+    } catch (e) {
+      setFolderProblem(String(e));
+    }
+  };
+  const chooseModelsFolder = async () => {
+    const path = await open({ directory: true, multiple: false, title: "Choose the folder that holds the models", defaultPath: modelsFolder?.[0] });
+    if (path) moveModels(path);
+  };
   // Bumped when a key is saved, deleted or tested: the pickers and the ledger are read again.
   const [keysVersion, setKeysVersion] = useState(0);
   const [modelWork, setModelWork] = useState<{
@@ -299,6 +318,33 @@ export default function SettingsScreen({
                   })}
                 </div>
               )}
+              <div className="mt-4 rounded-md border border-line p-3">
+                <div className="font-semibold">Models folder</div>
+                <div className="selectable mt-1 break-all">{modelsFolder?.[0] ?? ""}</div>
+                <p className="mt-1 text-soft">
+                  {modelsFolder?.[1] === "environment"
+                    ? "Set by the SMRITI_MODELS_DIR variable of Windows, so it cannot be changed here."
+                    : "Where the model files are kept and downloaded to. Choose another folder to use models that are already on this PC, or to keep them on another drive. Files are not moved: what the chosen folder lacks is offered for download."}
+                </p>
+                {modelsFolder?.[1] !== "environment" && (
+                  <div className="mt-2 flex items-center gap-2">
+                    <button onClick={chooseModelsFolder} className="rounded-md border border-line px-3 py-1.5 hover:bg-ink/5">
+                      Change…
+                    </button>
+                    {modelsFolder?.[1] === "chosen" && (
+                      <button onClick={() => moveModels(null)} title={modelsFolder[2]} className="rounded-md border border-line px-3 py-1.5 hover:bg-ink/5">
+                        Use the default folder
+                      </button>
+                    )}
+                  </div>
+                )}
+                {modelsFolder?.[1] === "chosen" && <p className="selectable mt-2 break-all text-soft">The default folder is {modelsFolder[2]}, where Smriti keeps its models when no folder is chosen.</p>}
+                {folderProblem && (
+                  <p role="alert" className="selectable mt-2 text-bad">
+                    {folderProblem}
+                  </p>
+                )}
+              </div>
               <div className="mt-3">
                 <ModelDownload state={models} compact />
               </div>

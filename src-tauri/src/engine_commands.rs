@@ -104,7 +104,7 @@ pub fn estimate_run(state: State<AppState>, role: Role, items: u32) -> SpendChec
     SpendCheck { items, estimate_usd: estimate, limit_usd: settings.spending_limit_usd, ask_first: estimate > settings.spending_limit_usd }
 }
 
-fn busy(state: &AppState) -> Answer<()> {
+pub(crate) fn busy(state: &AppState) -> Answer<()> {
     if state.runs.lock().unwrap().values().any(|r| matches!(r.progress.lock().unwrap().state, RunState::Running | RunState::Paused)) {
         return Err("A folder is being scanned. Wait for it to finish, or cancel it.".into());
     }

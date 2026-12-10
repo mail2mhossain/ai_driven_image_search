@@ -118,6 +118,8 @@ enum Job {
     /// The model's answer to the test input, from the processor: what references are made of.
     Reference(Kind, Reply<Vec<f32>>),
     Unload(Reply<()>),
+    /// Close the sessions of these models, if this thread holds them.
+    Release(Vec<Kind>, Reply<()>),
 }
 
 struct Queue {
@@ -245,6 +247,14 @@ impl Engine {
         }
     }
 
+    /// Close the sessions of these models and give their memory back. A model that is
+    /// asked for again is loaded again. Waits for the work already queued for them.
+    pub fn release(&self, kinds: &[Kind]) {
+        for queue in [&self.pictures, &self.text, &self.describe] {
+            let _ = self.ask(queue, Priority::Indexing, |r| Job::Release(kinds.to_vec(), r));
+        }
+    }
+
     pub fn files_installed(&self, kinds: &[Kind]) -> bool {
         let c = &self.shared.config;
         let manifest = Manifest::bundled();
@@ -345,6 +355,11 @@ impl Worker {
                     self.models.clear();
                     self.failed.clear();
                     self.shared.status.lock().unwrap().retain(|k, _| !self.handles(*k));
+                    drop(reply.send(Ok(())));
+                }
+                Job::Release(kinds, reply) => {
+                    self.models.retain(|k, _| !kinds.contains(k));
+                    self.shared.status.lock().unwrap().retain(|k, _| !(kinds.contains(k) && self.handles(*k)));
                     drop(reply.send(Ok(())));
                 }
             }

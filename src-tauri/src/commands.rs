@@ -306,6 +306,21 @@ pub fn licence_texts() -> (String, String) {
     (include_str!("../../LICENSE.txt").to_owned(), include_str!("../../THIRD-PARTY-NOTICES.txt").to_owned())
 }
 
+/// Where the model files are kept, and "environment" when the SMRITI_MODELS_DIR variable
+/// decides it (the setting is then not used), "chosen" for a folder set in Settings, or
+/// "own" for the app's own folder. Last, where that own folder is.
+#[tauri::command]
+pub fn models_folder(state: State<AppState>) -> (String, String, String) {
+    let how = if std::env::var_os("SMRITI_MODELS_DIR").is_some() {
+        "environment"
+    } else if state.settings().models_folder.is_some() {
+        "chosen"
+    } else {
+        "own"
+    };
+    (state.models_dir().display().to_string(), how.to_owned(), state.data_dir.join("models").display().to_string())
+}
+
 /// Show a catalogued file in the system file manager.
 #[tauri::command(async)]
 pub fn reveal_in_explorer(state: State<AppState>, id: String, rel_path: String) -> Answer<()> {
@@ -335,6 +350,24 @@ pub fn set_settings(state: State<AppState>, settings: Settings) -> Answer<Settin
     let before = store.settings();
     let mut merged = Settings { window: before.window, ..settings }.in_range(state.hardware().cpu_threads);
     smriti_providers::registry::sanitize(&mut merged.engines);
+    merged.models_folder = merged.models_folder.map(|f| f.trim().to_owned()).filter(|f| !f.is_empty());
+    let moved = before.models_folder != merged.models_folder;
+    if moved {
+        if let Some(folder) = &merged.models_folder
+            && !std::path::Path::new(folder).is_dir()
+        {
+            return Err(format!("{folder} is not a folder on this PC."));
+        }
+        // The lock on the store is given back while the runs are looked at, and taken again.
+        drop(store);
+        crate::engine_commands::busy(&state)?;
+        let store = state.store.lock().unwrap();
+        store.save_settings(&merged).map_err(text)?;
+        drop(store);
+        state.reset_engine();
+        crate::log::write(format!("models folder: {}", state.models_dir().display()));
+        return Ok(merged);
+    }
     store.save_settings(&merged).map_err(text)?;
     drop(store);
     if (before.profile, before.graphics_use, before.cpu_threads) != (merged.profile, merged.graphics_use, merged.cpu_threads) {

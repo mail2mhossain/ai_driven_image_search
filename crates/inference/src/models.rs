@@ -24,6 +24,14 @@ pub(crate) fn err(e: impl std::fmt::Display) -> anyhow::Error {
 /// when a model is loaded.
 pub(crate) static CPU_THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// The processor without the runtime's memory arena. The arena keeps every block it ever
+/// asked for, sized for the largest input seen, and never gives one back: with the dozen
+/// models of a scan loaded, that came to 16 GB of reserved memory on the development laptop
+/// and the app was closed by Windows when the PC had less to give.
+fn plain_cpu() -> ep::ExecutionProviderDispatch {
+    ep::CPU::default().with_arena_allocator(false).build()
+}
+
 /// Open a model with every input dimension fixed. Phase 0: with free dimensions the graphics
 /// card is barely faster than the processor, and below the full optimisation level one
 /// model ran without error and gave a different vector.
@@ -41,10 +49,12 @@ pub(crate) fn open(rt: &Runtime, path: &Path, device: Device, dims: &[(&str, i64
         {
             b = b.with_memory_pattern(false).map_err(err)?.with_parallel_execution(false).map_err(err)?;
             let dml = ep::DirectML::default().with_performance_preference(ep::directml::PerformancePreference::HighPerformance).build().error_on_failure();
-            b = b.with_execution_providers([dml]).map_err(|e| anyhow::anyhow!("the graphics card could not be used: {e}"))?;
+            b = b.with_execution_providers([dml, plain_cpu()]).map_err(|e| anyhow::anyhow!("the graphics card could not be used: {e}"))?;
         }
         #[cfg(not(windows))]
         bail!("no GPU provider on this platform yet");
+    } else {
+        b = b.with_execution_providers([plain_cpu()]).map_err(err)?;
     }
     b.commit_from_file(path).map_err(|e| anyhow::anyhow!("load {}: {e}", path.display()))
 }

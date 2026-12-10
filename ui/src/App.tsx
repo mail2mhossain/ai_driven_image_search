@@ -6,6 +6,7 @@ import Folders from "./Folders";
 import { active } from "./format";
 import Gallery from "./Gallery";
 import Help from "./Help";
+import icon from "./icon.png";
 import { useModels } from "./Models";
 import Search from "./Search";
 import SettingsScreen from "./Settings";
@@ -144,8 +145,11 @@ export default function App() {
   return (
     <div className="flex h-full flex-col">
       <header className="flex items-center gap-4 border-b border-line bg-panel px-4 py-2">
-        <div className="text-lg font-semibold tracking-tight">
-          স্মৃতি <span className="font-normal text-soft">Smriti</span>
+        <div className="flex items-center gap-2 text-lg font-semibold tracking-tight">
+          <img src={icon} alt="" width={28} height={28} />
+          <span>
+            স্মৃতি <span className="font-normal text-soft">Smriti</span>
+          </span>
         </div>
         <nav className="flex gap-1">
           {tab("search", "Search")}

@@ -111,6 +111,12 @@ impl AppState {
     }
 
     pub fn models_dir(&self) -> PathBuf {
+        // A folder chosen in Settings, Models, unless the environment names one.
+        if std::env::var_os("SMRITI_MODELS_DIR").is_none()
+            && let Some(chosen) = self.store.lock().unwrap().settings().models_folder.filter(|f| !f.trim().is_empty())
+        {
+            return PathBuf::from(chosen);
+        }
         // Run from source, the models already in the repository's `models` folder are used
         // when nothing says otherwise and the data folder has none of its own.
         #[cfg(debug_assertions)]
@@ -225,6 +231,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         commands::open_korpustech,
         commands::open_log_folder,
         commands::licence_texts,
+        commands::models_folder,
         commands::hardware_info,
         commands::get_settings,
         commands::set_settings,

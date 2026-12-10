@@ -56,6 +56,12 @@ export const commands = {
 	openLogFolder: (options?: InvokeOptions) => __TAURI_INVOKE<null>("open_log_folder", undefined, options),
 	/** The terms of use and the list of components and their licences, as shipped. */
 	licenceTexts: (options?: InvokeOptions) => __TAURI_INVOKE<[string, string]>("licence_texts", undefined, options),
+	/**
+	 * Where the model files are kept, and "environment" when the SMRITI_MODELS_DIR variable
+	 * decides it (the setting is then not used), "chosen" for a folder set in Settings, or
+	 * "own" for the app's own folder. Last, where that own folder is.
+	 */
+	modelsFolder: (options?: InvokeOptions) => __TAURI_INVOKE<[string, string, string]>("models_folder", undefined, options),
 	hardwareInfo: (options?: InvokeOptions) => __TAURI_INVOKE<HardwareInfo_Serialize>("hardware_info", undefined, options),
 	getSettings: (options?: InvokeOptions) => __TAURI_INVOKE<Settings_Serialize>("get_settings", undefined, options),
 	/** Save the settings the UI owns. The window's place and size are kept by the app itself. */
@@ -944,6 +950,11 @@ export type Settings_Deserialize = {
 	spaces?: ActiveSpaces_Deserialize,
 	/**  Scan a folder again by itself when pictures in it are added, changed, moved or deleted. */
 	watch_folders?: boolean,
+	/**
+	 *  The folder the model files are kept in and downloaded to. None: the `models` folder
+	 *  in the app's own data folder.
+	 */
+	models_folder?: string | null,
 };
 
 export type Settings_Serialize = {
@@ -971,6 +982,11 @@ export type Settings_Serialize = {
 	spaces: ActiveSpaces_Serialize,
 	/**  Scan a folder again by itself when pictures in it are added, changed, moved or deleted. */
 	watch_folders: boolean,
+	/**
+	 *  The folder the model files are kept in and downloaded to. None: the `models` folder
+	 *  in the app's own data folder.
+	 */
+	models_folder: string | null,
 };
 
 export type SkippedCount = {
