@@ -53,8 +53,9 @@ The full design is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | 6 | Embedding spaces from an API (Gemini for pictures; Gemini and OpenAI for captions) beside the local ones | Built. Tested without a key only; no request has been made to an API, and whether such a space finds pictures better is not measured |
 | 7 | Hardening and packaging: folder watching, a profile switch that re-embeds one space, crash checks, log, terms and licences, installer | Built; the installer is unsigned and has not been run on another PC, and no real 50,000-photo folder was indexed |
 | 8 | Scale and tuning: search timed at 1,000,000 vectors, smaller vectors, objects in text search, the two picture models, similarity floors, list weights | Measured on the 38 gold pictures, not on a real folder; DINOv3 not compared (its licence is unread) |
-| 8 to 9 | Scale and tuning, macOS | Not started |
+| 9 | macOS | Not started |
 
+- [docs/USER_MANUAL.md](docs/USER_MANUAL.md): how to use the app. The same text is the Help screen (F1).
 - [docs/PLAN.md](docs/PLAN.md): the phase-by-phase plan.
 - [docs/PHASE0_RESULTS.md](docs/PHASE0_RESULTS.md): what was measured, including what failed.
 - [docs/TUNING_RESULTS.md](docs/TUNING_RESULTS.md): the defaults of search and the measurement behind each.

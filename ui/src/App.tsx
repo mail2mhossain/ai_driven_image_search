@@ -5,11 +5,14 @@ import { commands, type Folder_Serialize as Folder, type Progress_Serialize as P
 import Folders from "./Folders";
 import { active } from "./format";
 import Gallery from "./Gallery";
+import Help from "./Help";
 import { useModels } from "./Models";
 import Search from "./Search";
 import SettingsScreen from "./Settings";
 
-type Screen = "search" | "gallery" | "folders" | "settings";
+type Screen = "search" | "gallery" | "folders" | "settings" | "help";
+/** The part of the manual that F1 opens on each screen. */
+const HELP_FOR: Record<Screen, string> = { search: "searching-by-text", gallery: "gallery", folders: "folders", settings: "settings", help: "" };
 
 export default function App() {
   const [screen, setScreen] = useState<Screen>("search");
@@ -20,6 +23,7 @@ export default function App() {
   // Bumped when a folder's index changed, so its gallery and counts are read again.
   const [versions, setVersions] = useState<Record<string, number>>({});
   const [problem, setProblem] = useState<string | null>(null);
+  const [helpSection, setHelpSection] = useState<{ id: string; asked: number } | null>(null);
   const lastBump = useRef<Record<string, number>>({});
   // Folders that changed on disk while a run was going: scanned again when it ends.
   const changedMeanwhile = useRef<Record<string, boolean>>({});
@@ -110,6 +114,20 @@ export default function App() {
     [bump],
   );
 
+  // F1 opens the help at the part about the screen in front.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "F1") return;
+      e.preventDefault();
+      setScreen((now) => {
+        if (now !== "help") setHelpSection({ id: HELP_FOR[now], asked: Date.now() });
+        return "help";
+      });
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   if (!folders || !settings) return null;
 
   const tab = (name: Screen, label: string) => (
@@ -134,6 +152,7 @@ export default function App() {
           {tab("gallery", "Gallery")}
           {tab("folders", "Folders")}
           {tab("settings", "Settings")}
+          <span title="F1 opens the help on any screen">{tab("help", "Help")}</span>
         </nav>
         <div className="flex-1" />
         {running.length > 0 && (
@@ -201,6 +220,7 @@ export default function App() {
             onWatching={(on) => commands.setSettings({ ...settings, watch_folders: on }).then(setSettings)}
           />
         )}
+        {screen === "help" && <Help section={helpSection} />}
         {screen === "settings" && <SettingsScreen folders={folders} progress={progress} onBuildSpace={buildSpace} settings={settings} models={models} onChange={(s) => commands.setSettings(s).then(setSettings).then(models.refresh)} />}
       </main>
 
