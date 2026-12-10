@@ -35,12 +35,18 @@
 //!   smriti-cli point <image> <phrase>       where Florence-2 sees the phrase in a picture
 //!   smriti-cli bench <id[,id]>              query timings
 //!   smriti-cli bench-vectors <pictures> <vectors per picture> <size>   the exact search alone, on made-up vectors
+//!   smriti-cli bench-quant <ids> <space> [gold file]   8-bit and 1-bit vectors with a second look, on the folders' own vectors
+//!   smriti-cli objects <ids>                 how many objects the pictures have
+//!   smriti-cli eval-weights <id> [gold file] the gold set under a grid of list weights
+//!   smriti-cli eval-scores <id> [absent file]   the similarity scores of right and wrong pictures
+//!   smriti-cli eval-floors <id> [short]      the gold set under a grid of lowest scores
 //!
 //! Options, anywhere on the line: --light (the light model profile), --cpu (no graphics card).
 //!
 //! Data lives where the app keeps it; set SMRITI_DATA_DIR to use another place.
 mod models;
 mod search;
+mod tune;
 
 use anyhow::{Context, Result, bail};
 use smriti_core::Profile;
@@ -224,6 +230,11 @@ fn main() -> Result<()> {
             }
         }
         Some("bench") => search::bench(profile, use_gpu, arg(1)?)?,
+        Some("eval-weights") => tune::eval_weights(profile, use_gpu, arg(1)?, Path::new(args.get(2).map_or("eval/gold.tsv", String::as_str)), None, false)?,
+        Some("eval-floors") => tune::eval_weights(profile, use_gpu, arg(1)?, Path::new("eval/gold.tsv"), Some(Path::new("eval/absent.tsv")), args.get(2).is_some_and(|a| a == "short"))?,
+        Some("eval-scores") => tune::eval_scores(profile, use_gpu, arg(1)?, Path::new("eval/gold.tsv"), Path::new(args.get(2).map_or("eval/absent.tsv", String::as_str)))?,
+        Some("bench-quant") => tune::bench_quant(profile, use_gpu, arg(1)?, arg(2)?, args.get(3).map(Path::new))?,
+        Some("objects") => tune::objects(arg(1)?)?,
         Some("bench-vectors") => search::bench_vectors(arg(1)?.parse()?, arg(2)?.parse()?, arg(3)?.parse()?)?,
         Some("generate") => generate(Path::new(arg(1)?), arg(2)?.parse()?)?,
         Some("places") => {

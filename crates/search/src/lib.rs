@@ -28,6 +28,10 @@ const POINTER_MARGIN: f32 = 1.25;
 const QUERY_OBJECTS: usize = 3;
 /// Parts of a compound query that are searched on their own.
 const MAX_PARTS: usize = 3;
+/// The lowest similarity at which a caption counts as matching a query (BGE-M3). Measured
+/// on the gold set (docs/TUNING_RESULTS.md): captions of the right pictures score 0.58 and
+/// up for nine queries in ten, and the best caption for something no picture shows 0.57.
+const CAPTION_FLOOR: f32 = 0.55;
 /// Matching events shown above the results.
 const EVENTS_SHOWN: usize = 3;
 
@@ -57,6 +61,16 @@ pub struct Asked {
     pub pictures: Option<(String, Vec<f32>)>,
     /// The same for an API embedding space of captions.
     pub captions: Option<(String, Vec<f32>)>,
+}
+
+/// The lowest similarity at which a picture counts as having to do with the words of a
+/// query, for each profile's SigLIP 2 model. Measured on the gold set
+/// (docs/TUNING_RESULTS.md): no picture that answers an English query scores below it.
+fn picture_floor(profile: smriti_core::Profile) -> f32 {
+    match profile {
+        smriti_core::Profile::Standard => 0.02,
+        smriti_core::Profile::Light => 0.04,
+    }
 }
 
 fn bengali(text: &str) -> bool {
@@ -102,11 +116,20 @@ pub struct Tuning {
     pub parts: f32,
     /// Weight of the bonus for pictures of an event that matches the query. 0: no bonus.
     pub event: f32,
+    /// Let the objects' vectors compete with the whole pictures in the picture list. Off:
+    /// measured worse on the gold set (docs/TUNING_RESULTS.md); the command line can try it.
+    pub objects: bool,
+    /// The lowest similarity at which a picture enters the picture list of the model on
+    /// this PC. Below it a picture has nothing to do with the words. None: the floor
+    /// measured for the profile in use.
+    pub words_min: Option<f32>,
+    /// The same for the caption list of the model on this PC.
+    pub caption_min: f32,
 }
 
 impl Default for Tuning {
     fn default() -> Tuning {
-        Tuning { by_score: false, words: 1.0, caption: 0.3, keywords: 0.3, english: English::Words, parts: 0.0, event: 0.0 }
+        Tuning { by_score: false, words: 1.0, caption: 0.3, keywords: 0.3, english: English::Words, parts: 0.0, event: 0.0, objects: false, words_min: None, caption_min: CAPTION_FLOOR }
     }
 }
 
@@ -379,7 +402,16 @@ impl Searcher {
         // from the model on this PC.
         let words = match &asked.pictures {
             Some((space, vector)) => merged(&folders, &allowed, space, std::slice::from_ref(vector), Some(true)),
-            None => merged(&folders, &allowed, "sem", &vectors, Some(true)),
+            None => {
+                let mut list = merged(&folders, &allowed, "sem", &vectors, if tuning.objects { None } else { Some(true) });
+                // The floor was measured with English words. A query in another language
+                // that could not be put into English scores lower and is not cut.
+                if english.is_some() || !bengali(query) {
+                    let floor = tuning.words_min.unwrap_or_else(|| picture_floor(engine.config().profile));
+                    list.retain(|r| r.score >= floor);
+                }
+                list
+            }
         };
         let pointers: HashMap<AssetKey, Ranked> = merged(&folders, &allowed, "sem", &vectors, Some(false)).into_iter().map(|r| (r.key, r)).collect();
         let mut lists = vec![RankedList { name: "words", weight: tuning.words, entries: words }];
@@ -397,7 +429,9 @@ impl Searcher {
             let wordings = std::iter::once(query).chain(everywhere).chain(asked.rewrites.iter().map(String::as_str));
             let queries: Vec<Vec<f32>> = wordings.filter_map(|w| engine.embed_caption(Priority::Search, w).ok()).collect();
             if !queries.is_empty() {
-                lists.push(RankedList { name: "caption", weight: tuning.caption, entries: merged(&folders, &allowed, "cap", &queries, None) });
+                let mut entries = merged(&folders, &allowed, "cap", &queries, None);
+                entries.retain(|r| r.score >= tuning.caption_min);
+                lists.push(RankedList { name: "caption", weight: tuning.caption, entries });
             }
         }
         let mut extras = Extras { pointers: Some(&pointers), ..Extras::default() };

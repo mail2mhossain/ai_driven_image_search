@@ -1,0 +1,18 @@
+# Queries about things none of the 38 gold pictures shows: English <tab> Bengali.
+# `smriti-cli eval-scores` reads the best score each gets, to place the similarity cut-offs.
+an elephant in a river	নদীতে একটি হাতি
+a red double-decker bus	লাল দোতলা বাস
+a snow-covered mountain peak	বরফে ঢাকা পাহাড়ের চূড়া
+a football match in a stadium	স্টেডিয়ামে ফুটবল খেলা
+a bride and groom at a wedding	বিয়ের অনুষ্ঠানে বর ও কনে
+a bowl of rice and fish curry	এক বাটি ভাত ও মাছের তরকারি
+a fishing boat at sunset	সূর্যাস্তে একটি মাছ ধরার নৌকা
+a child flying a kite	একটি শিশু ঘুড়ি ওড়াচ্ছে
+a rickshaw on a rainy street	বৃষ্টিভেজা রাস্তায় একটি রিকশা
+a passport and a boarding pass	পাসপোর্ট ও বোর্ডিং পাস
+a birthday cake with candles	মোমবাতিসহ জন্মদিনের কেক
+a herd of cows in a field	মাঠে একপাল গরু
+a mosque with a white dome	সাদা গম্বুজের মসজিদ
+a doctor with a stethoscope	স্টেথোস্কোপ হাতে একজন ডাক্তার
+a bicycle leaning on a wall	দেয়ালে হেলান দেওয়া সাইকেল
+an electricity bill	বিদ্যুৎ বিল

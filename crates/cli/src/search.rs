@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Instant;
 
-fn scopes(store: &AppStore, ids: &str) -> Result<Vec<Scope>> {
+pub(crate) fn scopes(store: &AppStore, ids: &str) -> Result<Vec<Scope>> {
     ids.split(',').map(|id| Ok(Scope { folder_id: store.folder(id)?.id, index_dir: store.index_dir(id) })).collect()
 }
 
@@ -83,7 +83,7 @@ pub fn events(ids: &str) -> Result<()> {
     Ok(())
 }
 
-fn gold_lines(gold: &Path) -> Result<Vec<Vec<String>>> {
+pub(crate) fn gold_lines(gold: &Path) -> Result<Vec<Vec<String>>> {
     Ok(std::fs::read_to_string(gold)?.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()).map(|l| l.split('\t').map(str::to_owned).collect()).collect())
 }
 
@@ -316,21 +316,21 @@ pub fn similar(profile: Profile, use_gpu: bool, ids: &str, path: &Path, scene_we
     Ok(())
 }
 
-fn stem(rel_path: &str) -> &str {
+pub(crate) fn stem(rel_path: &str) -> &str {
     let name = rel_path.rsplit('/').next().unwrap_or(rel_path);
     name.rsplit_once('.').map_or(name, |(s, _)| s)
 }
 
 #[derive(Default)]
-struct Score {
-    queries: u32,
-    top1: u32,
-    top10: u32,
-    reciprocal: f64,
+pub(crate) struct Score {
+    pub queries: u32,
+    pub top1: u32,
+    pub top10: u32,
+    pub reciprocal: f64,
 }
 
 impl Score {
-    fn add(&mut self, rank: Option<usize>) {
+    pub fn add(&mut self, rank: Option<usize>) {
         self.queries += 1;
         if let Some(r) = rank {
             self.top1 += (r == 1) as u32;

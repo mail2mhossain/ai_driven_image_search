@@ -966,17 +966,39 @@ loses nothing.
 
 Tasks:
 
-- [ ] Benchmark flat search at 350 k and 1 M items on this CPU (f16 is already in from Phase 2);
+- [x] Benchmark flat search at 350 k and 1 M items on this CPU (f16 is already in from Phase 2);
       int8 or binary quantisation with rescoring, with recall measured on image embeddings.
-- [ ] Decide from the gold set whether object vectors stay in text search; revisit the object cap.
+      *As measured: 54 ms at 350,000 vectors and 162 ms at 1,000,000 (standard profile). 8-bit
+      and 1-bit vectors with a second look lose nothing from a shortlist of 100 on 33,929 real
+      vectors, and are not adopted: there is nothing to gain at these times. Recall at 350,000
+      or more real vectors was not measured; no such index exists here.*
+- [x] Decide from the gold set whether object vectors stay in text search; revisit the object cap.
+      *As measured: with objects in the ranking 29 English queries are right instead of 32
+      (picture list alone); they stay out. The cap stays at 8 without evidence either way: no
+      test picture has more than 6 objects.*
 - [ ] Compare DINOv2-base with DINOv3 ViT-B (after its licence is read and accepted) and SigLIP 2
       B/16 with So400m; adopt only on a measured gain.
-- [ ] Calibrate per-space similarity cut-offs; tune list weights per query type.
-- [ ] Graph index (`usearch` or `hannoy`) behind `VectorIndex`, only if the benchmarks require it.
+      *SigLIP 2 done: So400m alone puts 32 English and 27 Bengali queries right, B/16 30 and
+      26, at 416 ms against 118 ms for the query encoder; both stay where they are. DINOv3
+      not done: its licence has not been read and accepted, so nothing was downloaded.*
+- [x] Calibrate per-space similarity cut-offs; tune list weights per query type.
+      *As built: a caption counts from a similarity of 0.55, a picture from 0.02 (standard) or
+      0.04 (light). Gold set on the standard profile: English 29 to 30, Bengali 26 to 28, and
+      5.6 pictures instead of 38 for a query about something no picture shows. The weights
+      stay at 1, 0.3 and 0.3 and there are none per type of query: on these 38 pictures every
+      added list lowers the score, and the set has too few queries of the kind those lists are
+      for to decide against them.*
+- [x] Graph index (`usearch` or `hannoy`) behind `VectorIndex`, only if the benchmarks require it.
+      *Not required: see the first task.*
 
 **Deliverable:** `docs/TUNING_RESULTS.md` and the resulting default profile.
 
-**Exit check:** every default in the profile is backed by a recorded measurement.
+**State of the phase.** Measured and recorded in `docs/TUNING_RESULTS.md`. Every quality
+number rests on the 38 gold pictures; none on a real photo folder. Open: DINOv3 (licence), and
+the list weights, which are to be measured again on a real folder.
+
+**Exit check: open.** Every default in the profile is backed by a recorded measurement, except
+the object cap (nothing here reaches it) and the instance model (DINOv3 not compared).
 
 ---
 
