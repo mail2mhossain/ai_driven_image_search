@@ -59,6 +59,11 @@ pub fn graphics_cards() -> Vec<GraphicsCard> {
     imp::graphics_cards()
 }
 
+/// The PC's memory in megabytes. 0: not known.
+pub fn memory_mb() -> u32 {
+    imp::memory_mb()
+}
+
 /// File name of the ONNX Runtime library and of the GPU provider it carries on this platform.
 pub const RUNTIME_LIBRARY: &str = imp::RUNTIME_LIBRARY;
 pub const GPU_PROVIDER_NAME: &str = imp::GPU_PROVIDER_NAME;

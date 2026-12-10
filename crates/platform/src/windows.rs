@@ -54,6 +54,15 @@ pub fn decode_with_system_codec(path: &Path) -> std::result::Result<Pixels, Code
     })
 }
 
+pub fn memory_mb() -> u32 {
+    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut status = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+    match unsafe { GlobalMemoryStatusEx(&mut status) } {
+        Ok(()) => (status.ullTotalPhys / (1024 * 1024)) as u32,
+        Err(_) => 0,
+    }
+}
+
 pub fn graphics_cards() -> Vec<GraphicsCard> {
     let mut cards = Vec::new();
     unsafe {

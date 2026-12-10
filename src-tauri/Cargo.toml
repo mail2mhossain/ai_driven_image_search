@@ -25,3 +25,4 @@ smriti-pipeline.workspace = true
 smriti-search.workspace = true
 smriti-providers.workspace = true
 image.workspace = true
+notify = "8"

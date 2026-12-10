@@ -376,14 +376,17 @@ struct Spaces {
 
 impl Spaces {
     /// Check that the index was written with the models now in use, and open its vector
-    /// files. An index written with other models has its vectors cleared: they are of another
-    /// size and meaning, and the pictures are embedded again.
+    /// files. A space written with another model has its vectors cleared: they are of another
+    /// size and meaning. Only that space is made again; the other one, the objects found and
+    /// the captions are kept.
     fn open(ix: &mut IndexDb, engine: &Engine) -> Result<Spaces> {
         let (sem_tag, inst_tag) = (engine.space_tag(Kind::SemImage)?, engine.space_tag(Kind::Inst)?);
         let (sem_dim, inst_dim) = (engine.dim(Kind::SemImage), engine.dim(Kind::Inst));
         let differs = |space: Option<(String, usize)>, tag: &str| space.is_some_and(|(model, _)| model != tag);
-        if differs(ix.space("sem")?, &sem_tag) || differs(ix.space("inst")?, &inst_tag) {
-            ix.clear_vectors()?;
+        for (name, tag) in [("sem", &sem_tag), ("inst", &inst_tag)] {
+            if differs(ix.space(name)?, tag) {
+                ix.clear_space(name)?;
+            }
         }
         ix.set_space("sem", &sem_tag, sem_dim)?;
         ix.set_space("inst", &inst_tag, inst_dim)?;
@@ -459,8 +462,9 @@ fn each_pending<T: Send>(
                 down.get_or_insert(message.clone());
                 continue;
             }
+            // A picture finished by another thread just as the model went down is still
+            // written: with an API its answer is already paid for.
             if failure.is_none()
-                && down.is_none()
                 && let Err(e) = write(&item, outcome)
             {
                 stop.store(true, Ordering::Relaxed);
@@ -514,6 +518,65 @@ fn model_stages(ix: &mut IndexDb, root: &Path, engine: &Engine, spaces: &mut Spa
                     progress.vectors_total = progress.vectors_total.saturating_sub(1);
                 }
                 Outcome::Skip | Outcome::ModelDown(_) => {}
+            }
+            progress.state = if control.paused() { RunState::Paused } else { RunState::Running };
+            if last.elapsed() >= Duration::from_millis(100) {
+                on_progress(progress);
+                last = Instant::now();
+            }
+            Ok(())
+        })?;
+        if let Some(message) = down {
+            progress.message = Some(message);
+            return Ok(());
+        }
+    }
+
+    // After a change of model for one space, the objects found earlier are kept and only
+    // their vectors in that space are made again, from the boxes already stored.
+    for (space, kind) in [("sem", Kind::SemImage), ("inst", Kind::Inst)] {
+        if control.cancelled() || !engine.files_installed(&[kind]) {
+            continue;
+        }
+        let mut by_asset: HashMap<i64, Vec<smriti_store::MissingItem>> = HashMap::new();
+        let mut waiting: Vec<Pending> = Vec::new();
+        for item in ix.items_without(space)? {
+            if !by_asset.contains_key(&item.asset_id) {
+                waiting.push(Pending { asset_id: item.asset_id, rel_path: item.rel_path.clone() });
+            }
+            by_asset.entry(item.asset_id).or_default().push(item);
+        }
+        if waiting.is_empty() {
+            continue;
+        }
+        progress.stage = Stage::Objects;
+        progress.objects_done = ix.stats()?.with_objects.saturating_sub(waiting.len() as u32);
+        on_progress(progress);
+        let work = |item: &Pending| -> Outcome<Vec<(i64, i32, Vec<f32>)>> {
+            let img = match reopen(root, &item.rel_path) {
+                Ok(img) => img,
+                Err(_) => return Outcome::Skip,
+            };
+            let mut made = Vec::new();
+            for m in &by_asset[&item.asset_id] {
+                let crop = m.bbox.map(|b| prep::crop(&img, b));
+                let view = crop.as_ref().unwrap_or(&img);
+                let vector = if space == "sem" { engine.embed_image(Priority::Indexing, prep::sem(view)) } else { engine.embed_instance(Priority::Indexing, prep::inst(view)) };
+                match vector {
+                    Ok(v) => made.push((m.item_id, m.obj_idx, v)),
+                    Err(e) => return Outcome::ModelDown(format!("{e:#}")),
+                }
+            }
+            Outcome::Done(made)
+        };
+        let down = each_pending(waiting, control, &work, &mut |item, outcome| {
+            if let Outcome::Done(made) = outcome {
+                ix.set_item_vectors(space, &made.iter().map(|(id, _, v)| (*id, v.as_slice())).collect::<Vec<_>>())?;
+                let writer = if space == "sem" { &mut spaces.sem } else { &mut spaces.inst };
+                for (id, obj_idx, v) in &made {
+                    writer.append(*id, item.asset_id, *obj_idx, v)?;
+                }
+                progress.objects_done += 1;
             }
             progress.state = if control.paused() { RunState::Paused } else { RunState::Running };
             if last.elapsed() >= Duration::from_millis(100) {
@@ -890,6 +953,57 @@ mod tests {
         assert!(files["sub/photo 0.jpg"].missing && !files["নতুন নাম.jpg"].missing);
         assert_eq!(files["sub/photo 0.jpg"].asset_id, files["নতুন নাম.jpg"].asset_id);
         assert!(ix.gallery(0, 10).unwrap().items.iter().all(|i| Path::new(&i.thumb).is_file()));
+    }
+
+    /// A describer that works for a while and then fails the way an API does.
+    struct Failing {
+        asked: std::sync::atomic::AtomicUsize,
+        fail_from: usize,
+        with: ErrorKind,
+    }
+
+    impl Describer for Failing {
+        fn describe(&self, _picture: &image::RgbImage) -> smriti_core::roles::EngineResult<smriti_core::roles::Described> {
+            let n = self.asked.fetch_add(1, Ordering::SeqCst);
+            if n >= self.fail_from {
+                return Err(smriti_core::roles::EngineError::new(self.with, "The API stopped answering."));
+            }
+            Ok(smriti_core::roles::Described {
+                caption: format!("picture number {n}"),
+                text: String::new(),
+                provenance: smriti_core::roles::Provenance { engine: "test".into(), model: "m".into() },
+                usage: Default::default(),
+            })
+        }
+    }
+
+    #[test]
+    fn an_api_that_fails_mid_run_stops_describing_and_loses_nothing() {
+        // A revoked key, the rate limit, no credit, no network: each stops the Text stage
+        // with its message, keeps every description written, and the next run goes on.
+        for with in [ErrorKind::BadKey, ErrorKind::RateLimited, ErrorKind::Billing, ErrorKind::Unreachable, ErrorKind::Overloaded] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (root, index) = (tmp.path().join("p"), tmp.path().join("index"));
+            for i in 0..12 {
+                write_jpeg(&root.join(format!("{i}.jpg")), 3 + i * 5);
+            }
+            let failing = Failing { asked: Default::default(), fail_from: 5, with };
+            let options = Options { describer: Some(&failing), ..Default::default() };
+            let p = index_folder("t", &root, &index, &options, &Control::default(), &mut |_| {}).unwrap();
+            assert_eq!((p.state, p.added, p.text_total), (RunState::Done, 12, 12), "{with:?}: the scan itself is done");
+            assert_eq!(p.message.as_deref(), Some("The API stopped answering."), "{with:?}");
+            assert_eq!(p.text_done, 5, "{with:?}: every answer that arrived is kept");
+            let ix = IndexDb::open(&index).unwrap();
+            assert!(ix.check().unwrap().is_empty());
+            assert_eq!((ix.stats().unwrap().described, ix.pending_text().unwrap().len()), (5, 7));
+            drop(ix);
+
+            let working = Failing { asked: Default::default(), fail_from: usize::MAX, with };
+            let options = Options { describer: Some(&working), ..Default::default() };
+            let p = index_folder("t", &root, &index, &options, &Control::default(), &mut |_| {}).unwrap();
+            assert_eq!((p.state, p.text_done, p.text_total, p.message), (RunState::Done, 12, 12, None));
+            assert_eq!(working.asked.load(Ordering::SeqCst), 7, "{with:?}: only the pictures still waiting are asked about");
+        }
     }
 
     #[test]

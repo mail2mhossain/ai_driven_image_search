@@ -137,6 +137,16 @@ pub struct NewAsset {
     pub sem_vec: Option<Vec<f32>>,
 }
 
+/// An item that lacks its vector in one space, with one place its picture can be read from.
+pub struct MissingItem {
+    pub item_id: i64,
+    pub asset_id: i64,
+    /// -1: the whole picture.
+    pub obj_idx: i32,
+    pub bbox: Option<[f32; 4]>,
+    pub rel_path: String,
+}
+
 /// An asset waiting for a model, with one place it can be read from.
 pub struct Pending {
     pub asset_id: i64,
@@ -494,14 +504,52 @@ impl IndexDb {
         Ok(())
     }
 
-    /// Forget every vector and object: the models changed, so the pictures are embedded again.
-    pub fn clear_vectors(&mut self) -> Result<()> {
+    /// Forget the vectors of one space of the models on this PC, "sem" or "inst": its model
+    /// changed. The other space stays, and so do the objects found, their boxes and classes,
+    /// the captions and every API space. The pictures are given the missing vectors again at
+    /// the next scan.
+    pub fn clear_space(&mut self, space: &str) -> Result<()> {
+        let column = vector_column(space)?;
         let tx = self.db.transaction()?;
-        tx.execute("DELETE FROM items", [])?;
-        // An API space is kept: its vectors belong to the pictures, whatever model is used here.
-        tx.execute("DELETE FROM spaces WHERE kind IS NULL", [])?;
-        tx.execute("UPDATE assets SET visual_status = 'pending', object_status = 'pending', classes = NULL WHERE visual_status IN ('done', 'pending') AND width IS NOT NULL", [])?;
-        tx.execute("UPDATE assets_fts SET classes = NULL", [])?;
+        tx.execute(&format!("UPDATE items SET {column} = NULL WHERE {column} IS NOT NULL"), [])?;
+        if space == "sem" {
+            tx.execute("UPDATE assets SET visual_status = 'pending' WHERE visual_status = 'done'", [])?;
+        }
+        tx.execute("DELETE FROM spaces WHERE name = ?1", [space])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Items of fully indexed pictures that lack their vector in `space`: what is left to fill
+    /// in after the space's model changed. For "sem" these are objects (the whole picture is
+    /// done by the Vectors stage); for "inst", whole pictures as well.
+    pub fn items_without(&self, space: &str) -> Result<Vec<MissingItem>> {
+        let column = vector_column(space)?;
+        // Counting through the small indexes first: nearly always nothing is missing.
+        let sql = if space == "sem" { "SELECT (SELECT COUNT(*) FROM items) - (SELECT COUNT(*) FROM items WHERE sem_vec IS NOT NULL)" } else { "SELECT (SELECT COUNT(*) FROM assets WHERE visual_status = 'done' AND object_status = 'done') - (SELECT COUNT(*) FROM items WHERE inst_vec IS NOT NULL AND obj_idx = -1)" };
+        if self.db.query_row(sql, [], |r| r.get::<_, i64>(0))? <= 0 {
+            return Ok(Vec::new());
+        }
+        let objects_only = if space == "sem" { "AND i.obj_idx >= 0" } else { "" };
+        let mut q = self.db.prepare(&format!(
+            "SELECT i.id, i.asset_id, i.obj_idx, i.x1, i.y1, i.x2, i.y2, (SELECT MIN(f.rel_path) FROM files f WHERE f.asset_id = i.asset_id AND f.missing = 0)
+             FROM items i JOIN assets a ON a.id = i.asset_id
+             WHERE i.{column} IS NULL AND a.visual_status = 'done' AND a.object_status = 'done' {objects_only} ORDER BY i.asset_id, i.obj_idx"
+        ))?;
+        let rows = q.query_map([], |r| {
+            let corners: [Option<f32>; 4] = [r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?];
+            Ok((r.get::<_, Option<String>>(7)?, MissingItem { item_id: r.get(0)?, asset_id: r.get(1)?, obj_idx: r.get(2)?, bbox: match corners { [Some(a), Some(b), Some(c), Some(d)] => Some([a, b, c, d]), _ => None }, rel_path: String::new() }))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?.into_iter().filter_map(|(path, item)| path.map(|rel_path| MissingItem { rel_path, ..item })).collect())
+    }
+
+    /// Record vectors of items that exist already, in one transaction.
+    pub fn set_item_vectors(&mut self, space: &str, vectors: &[(i64, &[f32])]) -> Result<()> {
+        let column = vector_column(space)?;
+        let tx = self.db.transaction()?;
+        for (item_id, v) in vectors {
+            tx.execute(&format!("UPDATE items SET {column} = ?2 WHERE id = ?1"), params![item_id, f16_bytes(v)])?;
+        }
         tx.commit()?;
         Ok(())
     }
@@ -978,6 +1026,40 @@ impl IndexDb {
         })
     }
 
+    /// Look for anything a run that was killed could have left half-written. An empty list
+    /// means the index is whole: every catalogued picture has its thumbnail, every picture
+    /// marked as done has the vectors that mark promises, and the database itself is sound.
+    pub fn check(&self) -> Result<Vec<String>> {
+        let mut problems = Vec::new();
+        let sound: String = self.db.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
+        if sound != "ok" {
+            problems.push(format!("the database fails its own check: {sound}"));
+        }
+        let count = |sql: &str| -> Result<i64> { Ok(self.db.query_row(sql, [], |r| r.get(0))?) };
+        for (what, sql) in [
+            ("files that point at no picture", "SELECT COUNT(*) FROM files f WHERE f.asset_id IS NULL OR NOT EXISTS (SELECT 1 FROM assets a WHERE a.id = f.asset_id)"),
+            ("pictures that no file points at", "SELECT COUNT(*) FROM assets a WHERE NOT EXISTS (SELECT 1 FROM files f WHERE f.asset_id = a.id)"),
+            ("pictures marked as having a vector that have none", "SELECT COUNT(*) FROM assets a WHERE a.visual_status = 'done' AND NOT EXISTS (SELECT 1 FROM items i WHERE i.asset_id = a.id AND i.obj_idx = -1 AND i.sem_vec IS NOT NULL)"),
+            ("pictures marked as having objects whose second vector is missing", "SELECT COUNT(*) FROM assets a WHERE a.visual_status = 'done' AND a.object_status = 'done' AND (SELECT s.model FROM spaces s WHERE s.name = 'inst') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM items i WHERE i.asset_id = a.id AND i.obj_idx = -1 AND i.inst_vec IS NOT NULL)"),
+            ("objects of pictures whose objects are not marked as found", "SELECT COUNT(*) FROM items i JOIN assets a ON a.id = i.asset_id WHERE i.obj_idx >= 0 AND a.object_status <> 'done'"),
+            ("pictures marked as described that have no description", "SELECT COUNT(*) FROM assets WHERE text_status = 'done' AND caption IS NULL"),
+            ("vectors of an embedding space that belong to no picture", "SELECT COUNT(*) FROM extra_vecs e WHERE NOT EXISTS (SELECT 1 FROM assets a WHERE a.id = e.owner_id)"),
+            ("pictures in the word index that are not in the catalogue", "SELECT (SELECT COUNT(*) FROM assets_fts) - (SELECT COUNT(*) FROM assets)"),
+        ] {
+            let n = count(sql)?;
+            if n != 0 {
+                problems.push(format!("{n} {what}"));
+            }
+        }
+        let mut q = self.db.prepare("SELECT file_hash FROM assets WHERE width IS NOT NULL")?;
+        let hashes: Vec<String> = q.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        let without = hashes.iter().filter(|h| !crate::thumb_path(&self.dir, h).is_file()).count();
+        if without != 0 {
+            problems.push(format!("{without} pictures without a thumbnail file"));
+        }
+        Ok(problems)
+    }
+
     /// Files that could not be decoded, with the reason.
     pub fn errors(&self, limit: u32) -> Result<Vec<FileError>> {
         let mut q = self.db.prepare("SELECT f.rel_path, a.error FROM assets a JOIN files f ON f.asset_id = a.id WHERE a.error IS NOT NULL ORDER BY f.rel_path LIMIT ?1")?;
@@ -1114,6 +1196,27 @@ mod tests {
         assert!(hits(&ix, "\"beach\"").is_empty());
         assert_eq!((ix.pending_text().unwrap().len(), ix.vector_count("cap").unwrap()), (2, 0));
         assert_eq!(hits(&ix, "\"one\""), [a]);
+
+        // One space is forgotten without the other: the objects and the other vectors stay.
+        let item = ix.set_whole_vec(a, &[0.25; 4]).unwrap();
+        let object = NewObject { class_name: "dog".into(), score: 0.9, bbox: [0.1, 0.2, 0.6, 0.7], sem_vec: vec![0.5; 4], inst_vec: vec![0.75; 6] };
+        let ids = ix.add_objects(a, &[1.0; 6], &[object]).unwrap();
+        assert_eq!((ids[0], ix.vector_count("sem").unwrap(), ix.vector_count("inst").unwrap()), (item, 2, 2));
+        assert!(ix.items_without("sem").unwrap().is_empty() && ix.items_without("inst").unwrap().is_empty());
+        ix.set_space("sem", "old", 4).unwrap();
+        ix.clear_space("sem").unwrap();
+        assert_eq!((ix.vector_count("sem").unwrap(), ix.vector_count("inst").unwrap(), ix.space("sem").unwrap()), (0, 2, None));
+        assert!(ix.pending(false).unwrap().iter().any(|p| p.asset_id == a), "the picture lost its vector and waits for a new one");
+        assert!(ix.items_without("sem").unwrap().is_empty(), "not before the whole picture has its vector again");
+        assert_eq!(ix.set_whole_vec(a, &[0.3; 4]).unwrap(), item);
+        let missing = ix.items_without("sem").unwrap();
+        assert_eq!(missing.iter().map(|m| (m.item_id, m.obj_idx, m.bbox, m.rel_path.as_str())).collect::<Vec<_>>(), [(ids[1], 0, Some([0.1, 0.2, 0.6, 0.7]), "x/copy of one.jpg")]);
+        ix.set_item_vectors("sem", &[(ids[1], &[0.4; 4])]).unwrap();
+        assert!(ix.items_without("sem").unwrap().is_empty());
+        assert_eq!((ix.vector_count("sem").unwrap(), ix.objects(a).unwrap().len(), ix.stats().unwrap().with_objects), (2, 1, 1));
+        ix.clear_space("inst").unwrap();
+        assert_eq!(ix.items_without("inst").unwrap().iter().map(|m| m.obj_idx).collect::<Vec<_>>(), [-1, 0]);
+        assert!(ix.clear_space("cap").is_err());
 
         // A second writer is refused while the first holds the lock.
         let lock = WriterLock::acquire(tmp.path()).unwrap();

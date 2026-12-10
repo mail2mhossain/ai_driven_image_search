@@ -7,6 +7,7 @@
 //!   smriti-cli index <id> [--no-models] [--no-text]   catalogue a folder and, with the models installed, embed and describe it
 //!   smriti-cli redescribe <id>              forget a folder's captions and text; the next index run writes them again
 //!   smriti-cli stats <id>                   counts, skipped files and the first errors
+//!   smriti-cli check <id>                   look for anything half-written in a folder's index (after a killed run)
 //!   smriti-cli gallery <id> [offset limit]  a page of the gallery
 //!   smriti-cli hardware [runtime library]   graphics cards and the GPU provider check
 //!   smriti-cli generate <dir> <count>       write <count> small distinct JPEGs (for scale tests)
@@ -122,6 +123,21 @@ fn main() -> Result<()> {
                 println!("error: {}: {}", e.rel_path, e.message);
             }
         }
+        Some("check") => {
+            let store = store()?;
+            let ix = IndexDb::open(&store.index_dir(&store.folder(arg(1)?)?.id))?;
+            let problems = ix.check()?;
+            for p in &problems {
+                println!("problem: {p}");
+            }
+            for space in ["sem", "inst", "cap"] {
+                println!("{space}: {} vectors, model {}", ix.vector_count(space)?, ix.space(space)?.map_or("none".to_owned(), |(model, dim)| format!("{model} ({dim})")));
+            }
+            if !problems.is_empty() {
+                bail!("{} problems found", problems.len());
+            }
+            println!("the index is whole");
+        }
         Some("redescribe") => {
             let store = store()?;
             let dir = store.index_dir(&store.folder(arg(1)?)?.id);
@@ -141,6 +157,7 @@ fn main() -> Result<()> {
             }
         }
         Some("hardware") => {
+            println!("memory: {} MB", smriti_platform::memory_mb());
             for c in smriti_platform::graphics_cards() {
                 println!("card: {} ({} MB)", c.name, c.dedicated_mb);
             }

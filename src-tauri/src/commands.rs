@@ -170,8 +170,10 @@ pub fn redescribe_folder(state: State<AppState>, id: String) -> Answer<()> {
 /// Start cataloguing a folder in the background. Progress arrives on the channel about ten
 /// times a second; the last message has the state done, cancelled or failed.
 /// `over_limit`: the user saw that describing costs more than the spending limit and agreed.
+/// `auto`: the scan was started by the app itself, because the folder changed on disk. Such
+/// a scan sends nothing to an API: pictures are sent only by a scan the user starts.
 #[tauri::command(async)]
-pub fn start_indexing(app: AppHandle, state: State<AppState>, id: String, over_limit: bool, on_progress: Channel<Progress>) -> Answer<()> {
+pub fn start_indexing(app: AppHandle, state: State<AppState>, id: String, over_limit: bool, auto: bool, on_progress: Channel<Progress>) -> Answer<()> {
     if is_running(&state, &id) {
         return Err("This folder is already being scanned.".into());
     }
@@ -203,7 +205,10 @@ pub fn start_indexing(app: AppHandle, state: State<AppState>, id: String, over_l
         let local = engine.as_ref().filter(|e| settings.describe && settings.engines.describe.is_local() && smriti_pipeline::LocalDescriber::installed(e)).map(|e| smriti_pipeline::LocalDescriber::new(e, smriti_inference::Priority::Indexing));
         let confirmed = state.store.lock().unwrap().cloud_opt_in(&id).unwrap_or(false);
         let mut api_problem = None;
-        let api: Option<Capped> = if settings.describe && !settings.engines.describe.is_local() && confirmed {
+        crate::log::write(format!("scan of folder {id} started{}", if auto { " (the folder changed)" } else { "" }));
+        let api: Option<Capped> = if auto {
+            None
+        } else if settings.describe && !settings.engines.describe.is_local() && confirmed {
             match crate::engine_commands::router(&app).describer(Consent::Folder { confirmed }) {
                 Ok(d) => d.map(|inner| Capped { inner, limit_usd: (!over_limit).then_some(settings.spending_limit_usd), spent: Mutex::new(0.0) }),
                 Err(e) => {
@@ -224,7 +229,16 @@ pub fn start_indexing(app: AppHandle, state: State<AppState>, id: String, over_l
             }
             report(&p)
         };
-        match smriti_pipeline::index_folder(&id, Path::new(&folder.path), &index_dir, &options, &control, &mut report) {
+        let outcome = smriti_pipeline::index_folder(&id, Path::new(&folder.path), &index_dir, &options, &control, &mut report);
+        match &outcome {
+            Ok(p) => crate::log::write(format!(
+                "scan of folder {id} ended: {:?}; found {}, new {}, moved or copied {}, unreadable {}; vectors {} of {}, objects {} of {}, described {} of {}{}",
+                p.state, p.found, p.added, p.linked, p.errors, p.vectors_done, p.vectors_total, p.objects_done, p.objects_total, p.text_done, p.text_total,
+                p.message.as_ref().map(|m| format!("; note: {m}")).unwrap_or_default()
+            )),
+            Err(e) => crate::log::write(format!("scan of folder {id} failed: {e:#}")),
+        }
+        match outcome {
             Ok(p) if p.state == RunState::Done => {
                 let _ = app.state::<AppState>().store.lock().unwrap().mark_indexed(&id);
             }
@@ -276,6 +290,20 @@ pub fn gallery_page(state: State<AppState>, id: String, offset: u32, limit: u32)
 #[tauri::command]
 pub fn open_korpustech() -> Answer<()> {
     tauri_plugin_opener::open_url("https://korpustech.com", None::<&str>).map_err(text)
+}
+
+/// Show the folder that holds the app's log in the system file manager.
+#[tauri::command(async)]
+pub fn open_log_folder(state: State<AppState>) -> Answer<()> {
+    let dir = crate::log::dir(&state.data_dir);
+    std::fs::create_dir_all(&dir).map_err(text)?;
+    tauri_plugin_opener::open_path(dir, None::<&str>).map_err(text)
+}
+
+/// The terms of use and the list of components and their licences, as shipped.
+#[tauri::command]
+pub fn licence_texts() -> (String, String) {
+    (include_str!("../../LICENSE.txt").to_owned(), include_str!("../../THIRD-PARTY-NOTICES.txt").to_owned())
 }
 
 /// Show a catalogued file in the system file manager.

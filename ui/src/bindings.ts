@@ -23,8 +23,10 @@ export const commands = {
 	 * Start cataloguing a folder in the background. Progress arrives on the channel about ten
 	 * times a second; the last message has the state done, cancelled or failed.
 	 * `over_limit`: the user saw that describing costs more than the spending limit and agreed.
+	 * `auto`: the scan was started by the app itself, because the folder changed on disk. Such
+	 * a scan sends nothing to an API: pictures are sent only by a scan the user starts.
 	 */
-	startIndexing: (id: string, overLimit: boolean, onProgress: Channel<Progress_Serialize>, options?: InvokeOptions) => __TAURI_INVOKE<null>("start_indexing", { id, overLimit, onProgress }, options),
+	startIndexing: (id: string, overLimit: boolean, auto: boolean, onProgress: Channel<Progress_Serialize>, options?: InvokeOptions) => __TAURI_INVOKE<null>("start_indexing", { id, overLimit, auto, onProgress }, options),
 	/**
 	 * How the next scan of a folder would describe its pictures: with which engine, how many
 	 * are waiting and, for an API, the cost and whether sending was confirmed.
@@ -50,6 +52,10 @@ export const commands = {
 	 * window cannot be made to open anything else.
 	 */
 	openKorpustech: (options?: InvokeOptions) => __TAURI_INVOKE<null>("open_korpustech", undefined, options),
+	/** Show the folder that holds the app's log in the system file manager. */
+	openLogFolder: (options?: InvokeOptions) => __TAURI_INVOKE<null>("open_log_folder", undefined, options),
+	/** The terms of use and the list of components and their licences, as shipped. */
+	licenceTexts: (options?: InvokeOptions) => __TAURI_INVOKE<[string, string]>("licence_texts", undefined, options),
 	hardwareInfo: (options?: InvokeOptions) => __TAURI_INVOKE<HardwareInfo_Serialize>("hardware_info", undefined, options),
 	getSettings: (options?: InvokeOptions) => __TAURI_INVOKE<Settings_Serialize>("get_settings", undefined, options),
 	/** Save the settings the UI owns. The window's place and size are kept by the app itself. */
@@ -569,6 +575,8 @@ export type HardwareInfo_Deserialize = {
 	gpu_provider?: boolean | null,
 	gpu_provider_name: string,
 	cpu_threads: number,
+	/**  The PC's memory in megabytes. 0: not known. */
+	memory_mb: number,
 	/**  What Auto resolves to on this PC. */
 	auto_uses_gpu: boolean,
 	note?: string | null,
@@ -583,6 +591,8 @@ export type HardwareInfo_Serialize = {
 	gpu_provider: boolean | null,
 	gpu_provider_name: string,
 	cpu_threads: number,
+	/**  The PC's memory in megabytes. 0: not known. */
+	memory_mb: number,
 	/**  What Auto resolves to on this PC. */
 	auto_uses_gpu: boolean,
 	note: string | null,
@@ -932,6 +942,8 @@ export type Settings_Deserialize = {
 	describe?: boolean,
 	/**  The API embedding spaces search uses. Default: none. */
 	spaces?: ActiveSpaces_Deserialize,
+	/**  Scan a folder again by itself when pictures in it are added, changed, moved or deleted. */
+	watch_folders?: boolean,
 };
 
 export type Settings_Serialize = {
@@ -957,6 +969,8 @@ export type Settings_Serialize = {
 	describe: boolean,
 	/**  The API embedding spaces search uses. Default: none. */
 	spaces: ActiveSpaces_Serialize,
+	/**  Scan a folder again by itself when pictures in it are added, changed, moved or deleted. */
+	watch_folders: boolean,
 };
 
 export type SkippedCount = {

@@ -12,6 +12,8 @@ type Props = {
   onSelect: (id: string) => void;
   onScan: (id: string, overLimit?: boolean) => void;
   onProblem: (message: string) => void;
+  watching: boolean;
+  onWatching: (on: boolean) => void;
 };
 
 const pickFolder = () => open({ directory: true, multiple: false, title: "Choose a folder of pictures" });
@@ -47,6 +49,16 @@ export default function Folders(props: Props) {
             Add a folder
           </button>
         </div>
+        <label className="flex cursor-pointer items-start gap-3">
+          <input type="checkbox" className="mt-1 accent-accent" checked={props.watching} onChange={(e) => props.onWatching(e.target.checked)} />
+          <span>
+            <span className="font-semibold">Keep the indexes up to date</span>
+            <span className="block text-soft">
+              While Smriti is open it watches these folders, and scans one again a few seconds after pictures in it are added, changed, moved or deleted. Such a scan uses the models on this PC only; pictures go to
+              an API only in a scan started here. Off: a folder is scanned when Scan again is pressed.
+            </span>
+          </span>
+        </label>
         {folders.length === 0 && <p className="rounded-lg border border-dashed border-line p-8 text-center text-soft">Add a folder of pictures to begin.</p>}
         {folders.map((f) => (
           <FolderCard key={f.id} folder={f} hardware={hardware} {...props} />

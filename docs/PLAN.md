@@ -903,40 +903,57 @@ settings screen says so.
 
 Tasks:
 
-- [ ] Crash safety: kill during pass 1, pass 2 and an API job; restart resumes with no
+- [x] Crash safety: kill during pass 1, pass 2 and an API job; restart resumes with no
       half-written assets.
-- [ ] Folder watching with `notify`; moved, deleted and modified files; missing-root handling.
-- [ ] Model profiles: switch profile and re-embed only the affected space (download, verify
+      *As built: `smriti-cli check <id>` (`IndexDb::check`) looks for anything half-written: the database's own integrity check, files without a picture and pictures without a file, pictures marked as done that lack a vector, objects of pictures not marked as done, descriptions marked as written that are missing, vectors of an API space that belong to no picture, and thumbnails. Checked by killing the process (not cancelling it) on a folder of 638 files, 624 distinct pictures: once while the pictures were being catalogued (192 written), once in the object pass (168 of 624 done), once while describing (14 of 624 done). After each kill the check found nothing, and the next run went on from there to 624 of 624 with nothing redone. **An API job was not killed** (no key here); what stands in for it is the test `an_api_that_fails_mid_run_stops_describing_and_loses_nothing` and the space build test of Phase 6, both with a stand-in for the API.*
+- [x] Folder watching with `notify`; moved, deleted and modified files; missing-root handling.
+      *As built: `src-tauri/src/watch.rs`. While the app is open each added folder is watched. A change to a picture, RAW or video file, or to a sub-folder, marks the folder; after 5 seconds without a further change (or 60 seconds of continuous change) the window is told and scans the folder again, and the scan works out new, moved, changed and deleted files as it always has. A change that arrives during a run causes one more scan when that run ends. A scan started this way uses the models on this PC only: it never sends pictures to an API. A folder whose root has gone is shown as not there within 3 seconds, and is scanned when it is back. The switch is on the Folders screen ("Keep the indexes up to date", on by default). Changes made while the app is closed are found by the next scan the user starts, not by the app at start-up. Checked in the window: a file added (1 new), a file renamed (1 moved), a file deleted, the folder renamed away and back, the switch off and on.*
+- [x] Model profiles: switch profile and re-embed only the affected space (download, verify
       and delete are already in Settings from Phase 3).
-- [ ] GPU runtime handling: ship the runtime chosen in Phase 0 beside the exe, list the graphics
+      *As built: `IndexDb::clear_space`, `items_without`, `set_item_vectors`. A space whose model differs from the one in use has only its own vectors cleared. For the picture-and-text space (the one the two profiles differ in), the next scan embeds each whole picture again and then each stored object from its stored box; the detector does not run again, and the second vector set, the classes, the descriptions and every API space are kept. Checked on the 38-picture folder, standard to light and back: 84 vectors remade each way, the other 84 and the 38 captions untouched, the index check clean, the gold set as before.*
+- [x] GPU runtime handling: ship the runtime chosen in Phase 0 beside the exe, list the graphics
       cards found, prefer the dedicated one, fall back to the CPU cleanly.
+      *As built in Phases 1 to 3 and confirmed here: the installer carries `onnxruntime.dll`, `DirectML.dll` and `onnxruntime_providers_shared.dll`; Settings → Processor lists the cards, largest dedicated memory first; DirectML is asked for the high-performance card; a model that fails to load or fails its self-test on the card runs on the processor and Settings says so. The start of the app now writes the cards and the provider check to the log. Seen on one PC only (RTX 3050 Ti with Intel UHD).*
 - [ ] NSIS installer, per user, no administrator rights; models are downloaded from inside the
       app, as in Dobhashi; app updater decision. Uninstall asks whether to keep the indexes and
       models.
+      *As built: `tauri.conf.json` sets the per-user install mode, the licence page and the two text files; `cargo tauri build` makes the installer. Uninstall: the uninstaller's own box "Delete the application data" removes `%LOCALAPPDATA%\com.korpustech.smriti` (indexes, models, settings, log) when ticked and keeps it when not; `src-tauri/installer-hooks.nsh` makes the same box remove the three API keys from the Windows Credential Manager. Updater decision: none in this version, as in Dobhashi; a new version is a new installer from korpustech.com, installed over the old one, which keeps the data. **Not ticked because the installer was built and never run:** installing, uninstalling and the hook are untested.*
 - [ ] Installer signing, done the way Dobhashi's and Shruti's installers are: an unsigned
       installer shows a Windows SmartScreen warning on other people's PCs.
-- [ ] Freeware terms (`LICENSE.txt`, modelled on Dobhashi's: free of charge, closed source,
+      *Not done. Dobhashi's `tauri.conf.json` has no signing settings, so there was nothing to copy. Signing needs KorpusTech's certificate, which is the owner's to supply; the build is unsigned.*
+- [x] Freeware terms (`LICENSE.txt`, modelled on Dobhashi's: free of charge, closed source,
       downloaded only from korpustech.com), shown by the installer and under Settings → About.
-- [ ] `THIRD-PARTY-NOTICES.txt` and Settings → About → Components and licences: every model and
+      *As built: `LICENSE.txt` at the repository root, shown by the installer (`licenseFile`), installed beside the program, and shown under Settings → About → Terms of use. The wording follows Dobhashi's with the clauses about videos replaced by ones about pictures and the optional APIs. It is a draft written without a lawyer.*
+- [x] `THIRD-PARTY-NOTICES.txt` and Settings → About → Components and licences: every model and
       library with its licence, the Gemma terms of use if the language model is offered, and
       the GeoNames attribution. A licence audit of the full dependency tree (`cargo-deny` or
       similar) fails the build on AGPL, GPL or non-commercial terms.
+      *As built: the notices file lists what the installer carries, the models downloaded, the GeoNames attribution (also in a line on the About page) and the three APIs; Gemma is not offered, so its terms are not there. The audit is a test, `crates/cli/tests/licences.rs`: it reads the licence of all 608 packages in the dependency tree (every platform, build and test dependencies included) from `cargo metadata` and fails on any that cannot be met with the accepted list (MIT, Apache 2.0, BSD, ISC, Zlib, BSL, Unicode, CC0, Unlicense, MPL 2.0, CDLA-Permissive). It passes. It reads what each package declares; the JavaScript packages (React, TanStack Virtual, Tailwind, all MIT) and the model licences were checked by hand and are not covered by the test.*
 - [ ] Hardware fit for other people's PCs: at first run the app reads the graphics card and
       memory and proposes a profile: the standard one (SigLIP 2 So400m) or a light one (SigLIP 2
       B/16, smaller downloads) for PCs with a weak or no graphics card. Tested on at least one PC
       with integrated graphics only, and the minimum requirements are written on the download page.
+      *As built: the proposal (Phase 3) now reads the PC's memory as well: standard needs a usable graphics card with 3 GB or more and 12 GB of memory, anything else gets light. The requirements for the download page are in the README ("What it needs"). **Open:** no PC with integrated graphics only was available; the nearest check is the light profile with Graphics use Off on this PC.*
 - [ ] A full run on a real 50,000-photo folder: both passes, pause and resume, search during
       indexing, memory and disk use recorded (thumbnails alone are expected to take 1 to 2 GB).
-- [ ] Security review of the Tauri capability set, the asset-protocol scope and the outbound image
+      *Open. No real folder of that size is on this PC; the generated 50,000-file folder of Phases 1 and 2 has small synthetic pictures and says nothing about hours, memory or thumbnail size for real photos.*
+- [x] Security review of the Tauri capability set, the asset-protocol scope and the outbound image
       policy; logging with keys and image data redacted.
+      *Review: the window has `core:default` and `dialog:allow-open` only; no shell, file-system or HTTP permission, and the page's policy allows connections to the app itself alone, so the page cannot reach the network. Files are reached through commands that check the path against the index, and through the asset protocol, whose scope is the indexes, the cache and the added folders. One thing found and left: a folder removed in the app stays readable by the page until the app is closed (forbidding it would also block adding it again in the same session). Outbound pictures: unchanged from Phase 3 (resized, metadata stripped, per-folder confirmation); a scan the app starts by itself sends nothing. Logging: `src-tauri/src/log.rs` writes `logs/smriti.log` in the data folder (start, hardware, each scan's start and outcome, space builds, watching, a crash's reason; 1 MB, one older file kept). Every line passes a filter that removes anything shaped like a key, the word after `Bearer` or `x-api-key`, a `key=` in an address, and any run of 40 or more letters and digits (encoded data, checksums); file paths of failed pictures do appear. Settings → About opens the log folder.*
 - [ ] Confirm the workspace still compiles for macOS (run-time testing is Phase 9).
+      *Not done: this PC has no macOS target or Apple toolchain, and SQLite and the other C parts need one to cross-compile. The licence audit does cover the macOS-only dependencies.*
 
 Local and API in this phase: API failure modes are exercised deliberately (revoked key, rate
 limit, no network mid-job), and each one pauses the job with a clear message.
+*As built: exercised with a stand-in for the API, not a real one. A describer that fails after five pictures with a refused key, the rate limit, no credit, no network or an overloaded server stops the describing stage with the API's message, keeps all five descriptions (an answer that arrives as the stage stops is now written too, since it is paid for), leaves the scan itself done, and the next run asks only about the seven pictures still waiting. The client's mapping of HTTP 401, 402, 403, 429 and 5xx to these cases is tested in Phase 3. With real keys this is the owner's to run.*
+
+**State of the phase:** built and checked on the development PC. Open: the installer has not
+been run, it is unsigned, no second PC and no integrated-graphics PC was used, no real
+50,000-photo folder was indexed, and nothing was sent to a real API.
 
 **Deliverable:** a signed-off installer build.
 
-**Exit check:** a fresh Windows machine installs, downloads models, indexes and searches with no
+**Exit check: open.** A fresh Windows machine installs, downloads models, indexes and searches with no
 developer tools present, with every engine local; a PC without a dedicated graphics card does the
 same on the light profile; pulling the network cable during an API job
 loses nothing.

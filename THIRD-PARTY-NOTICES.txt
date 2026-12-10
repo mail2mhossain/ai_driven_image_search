@@ -1,0 +1,112 @@
+SMRITI - THIRD-PARTY COMPONENTS AND LICENCES
+
+Smriti is closed-source freeware by KorpusTech (see LICENSE.txt). It
+includes, or downloads when asked, the components below. Each is used
+under its own licence; nothing in Smriti's terms limits the rights these
+licences give you. The full licence texts are at the addresses given.
+
+INCLUDED IN THE PROGRAM
+
+ONNX Runtime (onnxruntime.dll, onnxruntime_providers_shared.dll) - MIT
+  Copyright (c) Microsoft Corporation. https://github.com/microsoft/onnxruntime
+
+DirectML (DirectML.dll) - Microsoft DirectML License (redistributable)
+  Copyright (c) Microsoft Corporation. https://github.com/microsoft/DirectML
+
+Place names (places.tsv) - Creative Commons Attribution 4.0 (CC BY 4.0)
+  Made from the GeoNames geographical database, https://www.geonames.org.
+  The table was cut down to towns of 1,000 people or more, with their
+  regions, countries and Bengali names. It is used on this computer to
+  name the place where a picture was taken.
+
+SQLite - public domain
+  https://www.sqlite.org
+
+Tauri and its crates - MIT or Apache License 2.0
+  Copyright (c) the Tauri Programme within The Commons Conservancy.
+  https://tauri.app
+
+React - MIT
+  Copyright (c) Meta Platforms, Inc. and affiliates. https://react.dev
+
+TanStack Virtual - MIT
+  Copyright (c) Tanner Linsley. https://tanstack.com/virtual
+
+Tailwind CSS - MIT
+  Copyright (c) Tailwind Labs, Inc. https://tailwindcss.com
+
+ort (Rust bindings to ONNX Runtime) - MIT or Apache License 2.0
+  Copyright (c) pyke.io. https://github.com/pykeio/ort
+
+tokenizers - Apache License 2.0
+  Copyright (c) Hugging Face. https://github.com/huggingface/tokenizers
+
+notify (folder watching) - Creative Commons Zero 1.0 (CC0)
+  https://github.com/notify-rs/notify
+
+Other Rust libraries (rusqlite, image, fast_image_resize, kamadak-exif,
+blake3, roaring, rayon, memmap2, ureq, rustls, keyring, serde, walkdir,
+crossbeam, windows and others) - MIT, Apache License 2.0, BSD, ISC, Zlib,
+MPL 2.0, Unicode or CC0, as stated by each. The build checks the licence
+of every library in the program and stops on AGPL, GPL, LGPL or
+non-commercial terms.
+
+DOWNLOADED WHEN ASKED (first start, or Settings -> Models)
+
+The model files are downloaded from https://huggingface.co, each from the
+repository named below, and checked against a known checksum.
+
+RF-DETR Small (finds the objects in a picture) - Apache License 2.0
+  Copyright (c) Roboflow. https://github.com/roboflow/rf-detr
+  ONNX conversion: https://huggingface.co/onnx-community/rfdetr_small-ONNX
+
+DINOv2 base (compares pictures) - Apache License 2.0
+  Copyright (c) Meta Platforms, Inc. and affiliates.
+  https://github.com/facebookresearch/dinov2
+  ONNX conversion: https://huggingface.co/onnx-community/dinov2-base
+
+SigLIP 2 So400m/16 and SigLIP 2 B/16, 256 px (match words to pictures;
+standard and light profile) - Apache License 2.0
+  Copyright (c) Google LLC. https://github.com/google-research/big_vision
+  ONNX conversions:
+  https://huggingface.co/onnx-community/siglip2-so400m-patch16-256-ONNX
+  https://huggingface.co/onnx-community/siglip2-base-patch16-256-ONNX
+
+Florence-2 base (describes pictures, reads printed English, points at
+things) - MIT
+  Copyright (c) Microsoft Corporation.
+  https://huggingface.co/microsoft/Florence-2-base
+  ONNX conversion: https://huggingface.co/onnx-community/Florence-2-base
+  Two of the files Smriti uses on a graphics card are re-cut by KorpusTech
+  from that conversion's decoder file.
+
+BGE-M3 (compares a query with the descriptions) - MIT
+  Copyright (c) Beijing Academy of Artificial Intelligence.
+  https://huggingface.co/BAAI/bge-m3
+  ONNX conversion: https://huggingface.co/Xenova/bge-m3
+
+OPUS-MT Bengali to English (puts a Bengali query into English) -
+Apache License 2.0
+  Copyright (c) Helsinki-NLP, University of Helsinki.
+  https://github.com/Helsinki-NLP/Opus-MT
+  ONNX conversion: https://huggingface.co/fintutto/opus-mt-bn-en
+
+PP-OCRv5 mobile text detector (finds lines of text) - Apache License 2.0
+  Copyright (c) PaddlePaddle Authors. https://github.com/PaddlePaddle/PaddleOCR
+  ONNX file: https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx
+
+EasyOCR Bengali recogniser (reads Bengali and Latin text) - Apache License 2.0
+  Copyright (c) Jaided AI. https://github.com/JaidedAI/EasyOCR
+  ONNX conversion: https://huggingface.co/itextresearch/itext-EasyOCR-bengali
+
+USED FROM WINDOWS, NOT INCLUDED
+
+HEIC and HEIF pictures are decoded by Windows itself, with the "HEIF Image
+Extensions" and "HEVC Video Extensions" from the Microsoft Store when the
+user has installed them. Smriti contains no HEVC decoder.
+
+ONLINE SERVICES (used only when chosen, with the user's own key)
+
+Anthropic Claude, Google Gemini and OpenAI are services of their
+providers, used under their own terms. Nothing is sent to them unless the
+user chooses one in Settings.

@@ -385,6 +385,8 @@ pub struct HardwareInfo {
     pub gpu_provider: Option<bool>,
     pub gpu_provider_name: String,
     pub cpu_threads: u32,
+    /// The PC's memory in megabytes. 0: not known.
+    pub memory_mb: u32,
     /// What Auto resolves to on this PC.
     pub auto_uses_gpu: bool,
     pub note: Option<String>,
@@ -663,11 +665,13 @@ pub struct Settings {
     pub describe: bool,
     /// The API embedding spaces search uses. Default: none.
     pub spaces: ActiveSpaces,
+    /// Scan a folder again by itself when pictures in it are added, changed, moved or deleted.
+    pub watch_folders: bool,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { graphics_use: GraphicsUse::Auto, selected_folder: None, window: None, profile: None, max_objects: MAX_OBJECTS as u32, engines: Engines::default(), spending_limit_usd: 5.0, cpu_threads: 0, send_query_text: false, store_gps: true, describe: true, spaces: ActiveSpaces::default() }
+        Settings { graphics_use: GraphicsUse::Auto, selected_folder: None, window: None, profile: None, max_objects: MAX_OBJECTS as u32, engines: Engines::default(), spending_limit_usd: 5.0, cpu_threads: 0, send_query_text: false, store_gps: true, describe: true, spaces: ActiveSpaces::default(), watch_folders: true }
     }
 }
 

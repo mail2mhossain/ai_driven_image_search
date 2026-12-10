@@ -80,6 +80,11 @@ export default function SettingsScreen({
   const [hardware, setHardware] = useState<Hardware | null>(null);
   const [tab, setTab] = useState<Tab>("engines");
   const [version, setVersion] = useState("");
+  const [texts, setTexts] = useState<[string, string] | null>(null);
+  const [shown, setShown] = useState<"terms" | "components" | null>(null);
+  useEffect(() => {
+    commands.licenceTexts().then(setTexts);
+  }, []);
   // Bumped when a key is saved, deleted or tested: the pickers and the ledger are read again.
   const [keysVersion, setKeysVersion] = useState(0);
   const [modelWork, setModelWork] = useState<{
@@ -242,14 +247,16 @@ export default function SettingsScreen({
               <h2 className="text-base font-semibold">Models on this PC</h2>
               <p className="mb-3 text-soft">
                 Downloaded once, then used with no internet. A folder is indexed
-                with one profile; after a change of profile, folders are indexed
-                again at their next scan.
+                with one profile. After a change of profile, the next scan of a
+                folder prepares its pictures for search by text again; the
+                objects found, the descriptions and what search by image uses
+                are kept.
               </p>
               <div className="flex flex-col gap-2">
                 {profile(
                   "standard",
                   "Standard",
-                  "The better one, most of all for Bengali. Needs a graphics card with 3 GB or more.",
+                  "The better one, most of all for Bengali. Needs a graphics card with 3 GB or more and 12 GB of memory.",
                 )}
                 {profile(
                   "light",
@@ -380,6 +387,12 @@ export default function SettingsScreen({
                   </dd>
                   <dt>Processor threads</dt>
                   <dd className="text-ink">{hardware.cpu_threads}</dd>
+                  <dt>Memory</dt>
+                  <dd className="text-ink">
+                    {hardware.memory_mb
+                      ? `${(hardware.memory_mb / 1024).toFixed(1)} GB`
+                      : "not known"}
+                  </dd>
                 </dl>
               )}
               {hardware?.note && (
@@ -466,7 +479,44 @@ export default function SettingsScreen({
                 >
                   KorpusTech
                 </button>
-                .
+                . Free of charge; not open source. It is downloaded only from
+                korpustech.com.
+              </p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                <button
+                  onClick={() => setShown(shown === "terms" ? null : "terms")}
+                  aria-expanded={shown === "terms"}
+                  className="rounded-md border border-line px-3 py-1.5 hover:bg-ink/5"
+                >
+                  Terms of use
+                </button>
+                <button
+                  onClick={() =>
+                    setShown(shown === "components" ? null : "components")
+                  }
+                  aria-expanded={shown === "components"}
+                  className="rounded-md border border-line px-3 py-1.5 hover:bg-ink/5"
+                >
+                  Components and licences
+                </button>
+                <button
+                  onClick={() => commands.openLogFolder()}
+                  className="rounded-md border border-line px-3 py-1.5 hover:bg-ink/5"
+                  title="The log says what the app did and what went wrong. It holds no pictures and no API keys."
+                >
+                  Open the log folder
+                </button>
+              </div>
+              {shown && texts && (
+                <pre className="selectable mt-3 max-h-[28rem] overflow-auto whitespace-pre-wrap rounded-md border border-line bg-ink/5 p-3 font-mono text-[13px] leading-relaxed">
+                  {shown === "terms" ? texts[0] : texts[1]}
+                </pre>
+              )}
+              <p className="mt-4 text-soft">
+                Place names come from GeoNames (geonames.org), under CC BY 4.0.
+                The log folder holds a plain text file that says what the app
+                did and what went wrong, with no pictures and no API keys in
+                it; it helps when reporting a problem.
               </p>
             </section>
           )}

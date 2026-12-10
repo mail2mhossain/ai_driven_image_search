@@ -1,0 +1,61 @@
+SMRITI - FREEWARE TERMS OF USE
+Copyright (c) 2026 KorpusTech. All rights reserved.
+
+Smriti is free software in the sense of free of charge. It is not open
+source: its source code is not published. By installing or using Smriti
+you agree to these terms.
+
+1. Use
+   You may install and use Smriti free of charge, for personal or
+   commercial purposes, on any number of computers you own or control.
+
+2. Where to get it
+   Smriti may be downloaded only from https://www.korpustech.com. You may
+   not copy, share, upload, mirror, sell, rent, lend or bundle the installer
+   or the installed program for others. To give Smriti to someone, send
+   them the link to korpustech.com.
+
+3. No changes
+   You may not modify, reverse engineer, decompile or disassemble Smriti,
+   except where the law allows this despite these terms.
+
+4. Other components and services
+   Smriti includes and downloads components made by others (libraries,
+   models that describe, compare and read pictures, and a table of place
+   names). Each stays under its own licence, listed in Smriti under
+   Settings -> About -> Components and licences, and in
+   THIRD-PARTY-NOTICES.txt in the program's folder. Nothing in these terms
+   limits the rights those licences give you.
+   Online services (Anthropic Claude, Google Gemini and OpenAI) are
+   optional, belong to their providers and are used under their terms,
+   with a key from your own account. Paid services are billed to your
+   account with that provider; Smriti's cost estimates are a guide only,
+   and KorpusTech is not responsible for any charges.
+
+5. Your pictures
+   Your pictures stay where they are and stay yours. Smriti keeps its
+   index of them on your computer. Smriti has no server of its own and
+   sends nothing to KorpusTech. Pictures, descriptions and query text are
+   sent to an online service only when you choose that service in
+   Settings and, for pictures, confirm it for the folder; what that
+   service does with them is governed by its own terms.
+   You are responsible for having the right to use the pictures you index
+   and to send them to a service you choose.
+
+6. No warranty
+   Smriti is provided "AS IS", without warranty of any kind, express or
+   implied, including fitness for a particular purpose, the accuracy of
+   search results, descriptions, text read from pictures, dates, places
+   and translations, and the uninterrupted operation of online services.
+
+7. Limitation of liability
+   To the fullest extent the law allows, KorpusTech is not liable for any
+   damages arising from the use of, or inability to use, Smriti,
+   including lost data, lost work and service charges.
+
+8. Ending
+   If you break these terms, your right to use Smriti ends, and you must
+   uninstall it. KorpusTech keeps all rights in Smriti that these terms
+   do not expressly give you.
+
+KorpusTech - https://www.korpustech.com

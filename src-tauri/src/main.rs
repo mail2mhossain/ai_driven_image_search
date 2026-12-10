@@ -4,8 +4,10 @@
 
 mod commands;
 mod engine_commands;
+mod log;
 mod search_commands;
 mod space_commands;
+mod watch;
 
 use smriti_core::{DownloadProgress, HardwareInfo, Profile, Progress, WindowState};
 use smriti_inference::{Engine, EngineConfig, Kind};
@@ -78,6 +80,7 @@ impl AppState {
                 gpu_provider,
                 gpu_provider_name: smriti_platform::GPU_PROVIDER_NAME.to_owned(),
                 cpu_threads: std::thread::available_parallelism().map(|n| n.get() as u32).unwrap_or(1),
+                memory_mb: smriti_platform::memory_mb(),
                 note,
                 heic_hint: smriti_platform::heic_codec_hint().to_owned(),
             }
@@ -86,11 +89,14 @@ impl AppState {
 }
 
 impl AppState {
-    /// Standard where a graphics card with 3 GB or more can be used, light elsewhere: on the
-    /// processor the standard picture encoder takes over a second a picture.
+    /// Standard where a graphics card with 3 GB or more can be used and the PC has 12 GB of
+    /// memory, light elsewhere: on the processor the standard picture encoder takes over a
+    /// second a picture, and the standard query encoder alone needs 4.6 GB of memory.
     pub fn proposed_profile(&self) -> Profile {
         let h = self.hardware();
-        if h.auto_uses_gpu && h.cards.first().is_some_and(|c| c.dedicated_mb >= 3000) { Profile::Standard } else { Profile::Light }
+        // A PC sold with 12 GB reports a little less; memory that could not be read does not count against it.
+        let memory = h.memory_mb == 0 || h.memory_mb >= 11_000;
+        if h.auto_uses_gpu && memory && h.cards.first().is_some_and(|c| c.dedicated_mb >= 3000) { Profile::Standard } else { Profile::Light }
     }
 
     /// The settings, with any engine choice this version does not know put back to its default.
@@ -217,6 +223,8 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         commands::gallery_page,
         commands::reveal_in_explorer,
         commands::open_korpustech,
+        commands::open_log_folder,
+        commands::licence_texts,
         commands::hardware_info,
         commands::get_settings,
         commands::set_settings,
@@ -256,6 +264,14 @@ fn main() {
         .invoke_handler(builder.invoke_handler())
         .setup(|app| {
             let data_dir = smriti_platform::data_dir()?;
+            log::init(&data_dir);
+            log::write(format!("Smriti {} started", app.package_info().version));
+            // A crash leaves its reason in the log, where the user can find it.
+            let earlier = std::panic::take_hook();
+            std::panic::set_hook(Box::new(move |info| {
+                log::write(format!("the app stopped unexpectedly: {info}"));
+                earlier(info);
+            }));
             let store = AppStore::open(&data_dir)?;
             // The webview may load thumbnails and the pictures of added folders, nothing else.
             let scope = app.asset_protocol_scope();
@@ -293,7 +309,20 @@ fn main() {
             let handle = app.handle().clone();
             std::thread::spawn(move || {
                 let state = handle.state::<AppState>();
-                state.hardware();
+                let h = state.hardware();
+                log::write(format!(
+                    "graphics cards: {}; {} {}; profile {}; {} processor threads; {} MB of memory",
+                    if h.cards.is_empty() { "none".to_owned() } else { h.cards.iter().map(|c| format!("{} ({} MB)", c.name, c.dedicated_mb)).collect::<Vec<_>>().join(", ") },
+                    h.gpu_provider_name,
+                    match h.gpu_provider {
+                        Some(true) => "available",
+                        Some(false) => "not available",
+                        None => "not checked",
+                    },
+                    state.profile().name(),
+                    h.cpu_threads,
+                    h.memory_mb
+                ));
                 // The query encoder is the slow one to load (most of a minute from a hard
                 // disk), so it starts loading now and the first search does not wait for it.
                 if let Ok(engine) = state.engine()
@@ -304,6 +333,8 @@ fn main() {
             });
             let handle = app.handle().clone();
             std::thread::spawn(move || remember_window(handle, changes));
+            let handle = app.handle().clone();
+            std::thread::spawn(move || watch::run(handle));
             Ok(())
         })
         .on_window_event(|window, event| {

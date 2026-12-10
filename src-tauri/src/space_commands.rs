@@ -111,6 +111,10 @@ pub fn build_space(app: AppHandle, state: State<AppState>, id: String, space: St
             };
             build(&id, &index_dir, &SpaceJob { name: info.id, model: info.model, encoder }, &control, &mut report)
         });
+        match &outcome {
+            Ok(_) => crate::log::write(format!("building the space {} in folder {id} ended", info.id)),
+            Err(e) => crate::log::write(format!("building the space {} in folder {id} failed: {e:#}", info.id)),
+        }
         if let Err(e) = outcome {
             let mut p = Progress::new(&id);
             p.stage = Stage::Space;

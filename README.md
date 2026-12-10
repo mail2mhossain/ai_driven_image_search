@@ -51,7 +51,8 @@ The full design is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | 5a | Dates, places, cameras and kinds read out of the query (English and Bengali), filters, picture kinds, pointing at a phrase, region select | Built and tested with the local models on the test sets; picture kinds are checked on 64 pictures only |
 | 5b | A Bengali query also searched in English, events, and (with an API) query rewriting, compound queries and reranking | Built. The English version and events are tested with the local models; everything that needs an API is tested against recorded answers only |
 | 6 | Embedding spaces from an API (Gemini for pictures; Gemini and OpenAI for captions) beside the local ones | Built. Tested without a key only; no request has been made to an API, and whether such a space finds pictures better is not measured |
-| 7 to 9 | Later phases, packaging | Not started |
+| 7 | Hardening and packaging: folder watching, a profile switch that re-embeds one space, crash checks, log, terms and licences, installer | Built; the installer is unsigned and has not been run on another PC, and no real 50,000-photo folder was indexed |
+| 8 to 9 | Scale and tuning, macOS | Not started |
 
 - [docs/PLAN.md](docs/PLAN.md): the phase-by-phase plan.
 - [docs/PHASE0_RESULTS.md](docs/PHASE0_RESULTS.md): what was measured, including what failed.
@@ -171,7 +172,15 @@ On a Windows PC with Rust (stable), Node.js and the Tauri CLI (`cargo install ta
 4. From `src-tauri`: `cargo tauri build` for the installer
    (`target/release/bundle/nsis/`).
 
-`cargo test --workspace` runs the tests; `cargo test -p smriti export_bindings` rewrites
+The installer is per user (no administrator rights), shows `LICENSE.txt`, and is not signed:
+Windows SmartScreen warns about it on other PCs until it is signed with KorpusTech's
+certificate. Uninstalling keeps the indexes and models unless "Delete the application data" is
+ticked.
+
+`cargo test --workspace` runs the tests, among them the licence audit of every library
+(`crates/cli/tests/licences.rs`), which fails on AGPL, GPL, LGPL or non-commercial terms.
+`smriti-cli check <folder id>` looks for anything half-written in a folder's index.
+`cargo test -p smriti export_bindings` rewrites
 `ui/src/bindings.ts` after a command or a type changes. `target/release/smriti-cli` catalogues
 a folder without the window; run it with no arguments for its commands. Both keep their data
 in `%LOCALAPPDATA%\com.korpustech.smriti`, or in `SMRITI_DATA_DIR` when that is set.
@@ -199,9 +208,30 @@ spikes/target/release/probe <full path to onnxruntime.dll> models/dinov2-base/on
 Each spike's options are described at the top of its source file. Model files, test images
 and build output are not in the repository.
 
+## What it needs
+
+For the download page:
+
+- Windows 10 (version 1903 or later) or Windows 11, 64-bit.
+- Standard profile: a graphics card with 3 GB of memory or more that supports DirectX 12, and
+  12 GB of memory. 4.9 GB of model downloads.
+- Light profile: any 64-bit processor and 8 GB of memory; a graphics card is used when there
+  is one. 3.1 GB of model downloads. Indexing is slow without a graphics card, and Bengali
+  queries are weaker than on the standard profile.
+- Disk: the downloads above, and an index for each folder (measured only on small and
+  generated folders so far).
+- HEIC pictures need the "HEIF Image Extensions" and "HEVC Video Extensions" from the
+  Microsoft Store.
+- Internet for the model download only. Searching and indexing work offline unless an API is
+  chosen in Settings.
+
+The light-profile figures are not yet confirmed on a PC with integrated graphics only.
+
 ## Licence
 
-Smriti will be distributed as freeware by KorpusTech at <https://korpustech.com/tools>. No
+Smriti will be distributed as freeware by KorpusTech at <https://korpustech.com/tools>, under
+the terms in [LICENSE.txt](LICENSE.txt); the components it uses are listed in
+[THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt). No
 open-source licence is granted for the contents of this repository at this time.
 
 Place names come from [GeoNames](https://www.geonames.org/), licensed under CC BY 4.0.

@@ -18,6 +18,10 @@ pub fn decode_with_system_codec(_path: &Path) -> std::result::Result<Pixels, Cod
     Err(CodecError::Missing("the system codec route is not written for this platform yet".into()))
 }
 
+pub fn memory_mb() -> u32 {
+    0
+}
+
 pub fn graphics_cards() -> Vec<GraphicsCard> {
     Vec::new()
 }

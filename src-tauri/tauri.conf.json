@@ -24,7 +24,20 @@
     "targets": ["nsis"],
     "icon": ["icons/icon.ico"],
     "publisher": "KorpusTech",
+    "copyright": "Copyright (c) 2026 KorpusTech. All rights reserved.",
+    "homepage": "https://www.korpustech.com",
+    "shortDescription": "Search your pictures by what they show",
+    "licenseFile": "../LICENSE.txt",
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "installerHooks": "installer-hooks.nsh"
+      }
+    },
     "resources": {
+      "../LICENSE.txt": "LICENSE.txt",
+      "../THIRD-PARTY-NOTICES.txt": "THIRD-PARTY-NOTICES.txt",
       "../third_party/onnxruntime-directml/onnxruntime.dll": "onnxruntime.dll",
       "../third_party/onnxruntime-directml/onnxruntime_providers_shared.dll": "onnxruntime_providers_shared.dll",
       "../third_party/onnxruntime-directml/DirectML.dll": "DirectML.dll",

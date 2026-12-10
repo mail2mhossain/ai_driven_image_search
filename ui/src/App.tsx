@@ -1,4 +1,5 @@
 import { Channel } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { commands, type Folder_Serialize as Folder, type Progress_Serialize as Progress, type Settings_Serialize as Settings } from "./bindings";
 import Folders from "./Folders";
@@ -20,6 +21,10 @@ export default function App() {
   const [versions, setVersions] = useState<Record<string, number>>({});
   const [problem, setProblem] = useState<string | null>(null);
   const lastBump = useRef<Record<string, number>>({});
+  // Folders that changed on disk while a run was going: scanned again when it ends.
+  const changedMeanwhile = useRef<Record<string, boolean>>({});
+  const progressNow = useRef(progress);
+  progressNow.current = progress;
   const models = useModels();
 
   const bump = useCallback((id: string) => setVersions((v) => ({ ...v, [id]: (v[id] ?? 0) + 1 })), []);
@@ -46,7 +51,7 @@ export default function App() {
   );
 
   const scan = useCallback(
-    (id: string, overLimit = false) => {
+    (id: string, overLimit = false, auto = false) => {
       const channel = new Channel<Progress>();
       channel.onmessage = (p) => {
         setProgress((all) => ({ ...all, [id]: p }));
@@ -55,16 +60,42 @@ export default function App() {
           bump(id);
           refreshFolders();
           models.refresh();
+          // The folder changed while this run was reading it: look once more. Not after a
+          // run the user stopped or one that failed.
+          if (changedMeanwhile.current[id] && p.state === "done") {
+            delete changedMeanwhile.current[id];
+            setTimeout(() => scanNow.current(id, false, true), 0);
+          }
         } else if (now - (lastBump.current[id] ?? 0) > 3000) {
           // While a scan runs, show what it has added so far every few seconds.
           lastBump.current[id] = now;
           bump(id);
         }
       };
-      commands.startIndexing(id, overLimit, channel).catch((e) => setProblem(String(e)));
+      commands.startIndexing(id, overLimit, auto, channel).catch((e) => {
+        // A scan the app started by itself fails quietly: the user did not ask for it.
+        if (!auto) setProblem(String(e));
+      });
     },
     [bump, refreshFolders, models.refresh],
   );
+  const scanNow = useRef(scan);
+  scanNow.current = scan;
+
+  // The app watches the added folders. When one has changed on disk and the changes have
+  // settled, it is scanned again; a scan finds new, moved, changed and deleted pictures.
+  useEffect(() => {
+    const changed = listen<string>("folder-changed", (e) => {
+      const id = e.payload;
+      if (active(progressNow.current[id])) changedMeanwhile.current[id] = true;
+      else scanNow.current(id, false, true);
+    });
+    const list = listen("folders-changed", () => refreshFolders());
+    return () => {
+      changed.then((stop) => stop());
+      list.then((stop) => stop());
+    };
+  }, [refreshFolders]);
 
   // Build an embedding space from an API in a folder: a run like a scan, with its own stage.
   const buildSpace = useCallback(
@@ -166,6 +197,8 @@ export default function App() {
             }}
             onScan={scan}
             onProblem={setProblem}
+            watching={settings.watch_folders}
+            onWatching={(on) => commands.setSettings({ ...settings, watch_folders: on }).then(setSettings)}
           />
         )}
         {screen === "settings" && <SettingsScreen folders={folders} progress={progress} onBuildSpace={buildSpace} settings={settings} models={models} onChange={(s) => commands.setSettings(s).then(setSettings).then(models.refresh)} />}
