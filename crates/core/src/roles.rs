@@ -236,3 +236,22 @@ pub trait Reranker: Send + Sync {
 pub trait QueryRewriter: Send + Sync {
     fn understand(&self, query: &str) -> EngineResult<Understood>;
 }
+
+// The two kinds of embedding space. Every vector comes back with length one, so that
+// likeness is a dot product. The models on this PC are reached through the inference
+// engine and not through these traits; an API embedding space implements them.
+
+/// Pictures and text in one space: a query is compared with the pictures themselves.
+pub trait JointEncoder: Send + Sync {
+    fn dim(&self) -> usize;
+    fn embed_images(&self, pictures: &[RgbImage]) -> EngineResult<Vec<Vec<f32>>>;
+    fn embed_text(&self, queries: &[&str]) -> EngineResult<Vec<Vec<f32>>>;
+}
+
+/// Text only: a query is compared with the pictures' captions. A query and a passage are
+/// told apart because some models want them marked.
+pub trait TextEncoder: Send + Sync {
+    fn dim(&self) -> usize;
+    fn embed_passages(&self, passages: &[&str]) -> EngineResult<Vec<Vec<f32>>>;
+    fn embed_query(&self, query: &str) -> EngineResult<Vec<f32>>;
+}

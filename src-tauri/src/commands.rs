@@ -18,7 +18,7 @@ pub(crate) fn text(e: impl std::fmt::Display) -> String {
     format!("{e:#}")
 }
 
-fn is_running(state: &AppState, id: &str) -> bool {
+pub(crate) fn is_running(state: &AppState, id: &str) -> bool {
     state.runs.lock().unwrap().get(id).is_some_and(|r| matches!(r.progress.lock().unwrap().state, RunState::Running | RunState::Paused))
 }
 

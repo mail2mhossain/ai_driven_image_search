@@ -321,6 +321,7 @@ function Notes({ response, folders, mode, busy, onRemove, reordered, onEvent }: 
         </p>
       )}
       {response.note && <p className="text-warn">{response.note}</p>}
+      {mode === "text" && response.answered_by.length > 0 && <p>Answered with an embedding space from an API: {response.answered_by.join("; ")}.</p>}
       {mode === "text" && response.english && <p className="selectable">Also searched in English as “{response.english}”.</p>}
       {mode === "text" && response.parts.length > 1 && <p className="selectable">Each part was also searched on its own: {response.parts.join(" · ")}.</p>}
       {reordered && <p className={reordered.note ? "text-warn" : ""}>{reordered.note ?? `The first ${reordered.order.length} were put in order by ${reordered.model} after looking at them (${reordered.seconds.toFixed(1)} s).`}</p>}

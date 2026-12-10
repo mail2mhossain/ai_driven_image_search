@@ -51,6 +51,12 @@ pub struct Asked {
     pub rewrites: Vec<String>,
     /// The separate things a compound query asks for.
     pub parts: Vec<String>,
+    /// The query as a vector of an API embedding space of pictures, with the space's name:
+    /// that space is then searched in place of the one of the model on this PC. Whoever
+    /// sets this has checked with `Searcher::space_problem` that every folder has the space.
+    pub pictures: Option<(String, Vec<f32>)>,
+    /// The same for an API embedding space of captions.
+    pub captions: Option<(String, Vec<f32>)>,
 }
 
 fn bengali(text: &str) -> bool {
@@ -117,6 +123,8 @@ struct FolderIndex {
     inst: Option<VecReader>,
     /// Caption vectors, when they were written with the caption encoder in use.
     cap: Option<VecReader>,
+    /// The folder's API embedding spaces, by name.
+    api: HashMap<String, VecReader>,
     /// Assets with a file that is still there.
     present: RoaringBitmap,
     /// Pictures with a vector, with objects too, to have a vector, and with a caption: read
@@ -142,8 +150,11 @@ impl FolderIndex {
                     ensure_cache(&db, space, dim)?;
                 }
             }
+            for space in db.api_spaces()? {
+                ensure_cache(&db, &space.name, space.dim)?;
+            }
         }
-        Ok(FolderIndex { db, sem: None, inst: None, cap: None, present: RoaringBitmap::new(), coverage: (0, 0, 0, 0), present_read: None })
+        Ok(FolderIndex { db, sem: None, inst: None, cap: None, api: HashMap::new(), present: RoaringBitmap::new(), coverage: (0, 0, 0, 0), present_read: None })
     }
 
     /// Take in what an indexing run has added since the last search. Returns why the folder
@@ -165,6 +176,20 @@ impl FolderIndex {
                 (None, _) => *slot = None,
             }
         }
+        let spaces = self.db.api_spaces()?;
+        self.api.retain(|name, _| spaces.iter().any(|s| &s.name == name));
+        for space in spaces {
+            let path = current_cache(&self.db, &space.name)?.filter(|p| p.is_file());
+            match path {
+                Some(p) if self.api.get(&space.name).is_some_and(|r| r.path() == p) => self.api.get_mut(&space.name).expect("just seen").refresh()?,
+                Some(p) => {
+                    self.api.insert(space.name, VecReader::open(&p)?);
+                }
+                None => {
+                    self.api.remove(&space.name);
+                }
+            }
+        }
         if self.present_read.is_none_or(|t| t.elapsed() > Duration::from_secs(3)) {
             self.present = self.db.present_assets()?.into_iter().collect();
             self.coverage = self.db.coverage()?;
@@ -176,11 +201,12 @@ impl FolderIndex {
     /// Hits of one query vector, each marked as a whole picture or an object.
     fn list(&self, space: &str, folder: u16, query: &[f32], allowed: &RoaringBitmap) -> Vec<(bool, Ranked)> {
         let reader = match space {
-            "sem" => &self.sem,
-            "cap" => &self.cap,
-            _ => &self.inst,
+            "sem" => self.sem.as_ref(),
+            "cap" => self.cap.as_ref(),
+            "inst" => self.inst.as_ref(),
+            other => self.api.get(other),
         };
-        reader.as_ref().map_or(Vec::new(), |r| r.search(query, ITEMS_PER_LIST, Some(allowed)).into_iter().map(|h| (h.obj_idx < 0, Ranked { key: (folder, h.asset_id), item_id: h.item_id, score: h.score })).collect())
+        reader.map_or(Vec::new(), |r| r.search(query, ITEMS_PER_LIST, Some(allowed)).into_iter().map(|h| (h.obj_idx < 0, Ranked { key: (folder, h.asset_id), item_id: h.item_id, score: h.score })).collect())
     }
 }
 
@@ -348,14 +374,25 @@ impl Searcher {
         // With two wordings of the query, a picture keeps the higher of its two scores:
         // joining the two rankings by rank let a bad Bengali ranking pull a good English
         // one down (Phase 0).
-        let words = merged(&folders, &allowed, "sem", &vectors, Some(true));
+        // With an API space of pictures chosen and usable, its ranking takes the place of
+        // SigLIP's. It has one vector per picture and no objects, so the boxes still come
+        // from the model on this PC.
+        let words = match &asked.pictures {
+            Some((space, vector)) => merged(&folders, &allowed, space, std::slice::from_ref(vector), Some(true)),
+            None => merged(&folders, &allowed, "sem", &vectors, Some(true)),
+        };
         let pointers: HashMap<AssetKey, Ranked> = merged(&folders, &allowed, "sem", &vectors, Some(false)).into_iter().map(|r| (r.key, r)).collect();
         let mut lists = vec![RankedList { name: "words", weight: tuning.words, entries: words }];
         // The captions are in English; BGE-M3 carries a Bengali query to them. A folder
         // without captions yet simply has nothing in this list. If the caption encoder
         // cannot run, the search goes on without it.
         let described = folders.iter().flatten().any(|f| f.cap.as_ref().is_some_and(|r| !r.is_empty()));
-        if tuning.caption > 0.0 && described {
+        if let Some((space, vector)) = asked.captions.as_ref().filter(|_| tuning.caption > 0.0) {
+            let entries = merged(&folders, &allowed, space, std::slice::from_ref(vector), None);
+            if !entries.is_empty() {
+                lists.push(RankedList { name: "caption", weight: tuning.caption, entries });
+            }
+        } else if tuning.caption > 0.0 && described {
             // Other phrasings a language model gave are caption-like: they are compared here.
             let wordings = std::iter::once(query).chain(everywhere).chain(asked.rewrites.iter().map(String::as_str));
             let queries: Vec<Vec<f32>> = wordings.filter_map(|w| engine.embed_caption(Priority::Search, w).ok()).collect();
@@ -444,7 +481,28 @@ impl Searcher {
         response.english = english;
         response.parts = if tuning.parts > 0.0 && parts.len() >= 2 { parts.iter().map(|p| (*p).to_owned()).collect() } else { Vec::new() };
         response.events = events;
+        response.answered_by = asked.pictures.iter().chain(&asked.captions).map(|(space, _)| space.clone()).collect();
         Ok(response)
+    }
+
+    /// Why an API embedding space cannot answer a search of these folders, or None when it
+    /// can: every folder has it, made with this model, with a vector for every picture.
+    /// The reason reads after the space's name.
+    pub fn space_problem(&self, scopes: &[Scope], name: &str, model: &str, dim: usize, kind: smriti_core::SpaceKind) -> Result<Option<String>> {
+        for scope in scopes {
+            let db = IndexDb::open(&scope.index_dir)?;
+            let problem = match db.space(name)? {
+                None => Some("has not been built in every folder searched"),
+                Some((m, d)) if m != model || d != dim => Some("was built with a model this version no longer uses for it"),
+                Some(_) if db.vector_count(name)? == 0 || !db.space_waiting(name, kind)?.is_empty() => Some("is not complete in every folder searched"),
+                Some(_) if !current_cache(&db, name)?.is_some_and(|p| p.is_file()) => Some("has not been made ready for search"),
+                Some(_) => None,
+            };
+            if let Some(p) = problem {
+                return Ok(Some(p.to_owned()));
+            }
+        }
+        Ok(None)
     }
 
     /// The events of the folders, newest first.

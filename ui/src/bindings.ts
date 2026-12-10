@@ -88,6 +88,24 @@ export const commands = {
 	 * The thumbnails leave the PC, so every folder they come from must be confirmed for sending.
 	 */
 	rerank: (query: string, folderIds: string[], assetIds: number[], options?: InvokeOptions) => __TAURI_INVOKE<Reordered_Serialize | null>("rerank", { query, folderIds, assetIds }, options),
+	/**
+	 * Every API embedding space this version can build, with how far each is built in the
+	 * folder, and any space the folder has that this version does not know.
+	 */
+	spaces: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<SpaceStatus_Serialize[]>("spaces", { id }, options),
+	/**
+	 * Build an API embedding space in a folder, or go on building it, in the background.
+	 * Every thumbnail (or caption) without a vector is sent once. Progress arrives on the
+	 * channel; the last message has the state done, cancelled or failed.
+	 * `over_limit`: the user saw that this costs more than the spending limit and agreed.
+	 */
+	buildSpace: (id: string, space: string, overLimit: boolean, onProgress: Channel<Progress_Serialize>, options?: InvokeOptions) => __TAURI_INVOKE<null>("build_space", { id, space, overLimit, onProgress }, options),
+	/**
+	 * Delete an API embedding space from a folder: its vectors and the file search reads.
+	 * The folder's own index is not touched. Nothing is deleted at the provider, which got
+	 * the pictures when the space was built.
+	 */
+	deleteSpace: (id: string, space: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_space", { id, space }, options),
 	/** Open a query picture: a small copy for the window to show, and the objects found in it. */
 	openQueryPicture: (query: ImageQuery_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<QueryPicture>("open_query_picture", { query }, options),
 	/** Search by image in the given folders. */
@@ -158,6 +176,30 @@ export const tauriEvents = {
 };
 
 /* Types */
+/**
+ *  The API embedding space a text search uses for each of its two vector lists.
+ *  None, the default: the models on this PC.
+ */
+export type ActiveSpaces = ActiveSpaces_Serialize | ActiveSpaces_Deserialize;
+
+/**
+ *  The API embedding space a text search uses for each of its two vector lists.
+ *  None, the default: the models on this PC.
+ */
+export type ActiveSpaces_Deserialize = {
+	pictures?: string | null,
+	captions?: string | null,
+};
+
+/**
+ *  The API embedding space a text search uses for each of its two vector lists.
+ *  None, the default: the models on this PC.
+ */
+export type ActiveSpaces_Serialize = {
+	pictures: string | null,
+	captions: string | null,
+};
+
 /**  An API as the key section of Settings shows it. */
 export type ApiStatus = {
 	engine: string,
@@ -665,6 +707,9 @@ export type Progress_Deserialize = {
 	/**  Pictures with their caption and text. */
 	text_done: number,
 	text_total: number,
+	/**  Vectors of the API embedding space being built. */
+	space_done: number,
+	space_total: number,
 };
 
 export type Progress_Serialize = {
@@ -697,6 +742,9 @@ export type Progress_Serialize = {
 	/**  Pictures with their caption and text. */
 	text_done: number,
 	text_total: number,
+	/**  Vectors of the API embedding space being built. */
+	space_done: number,
+	space_total: number,
 };
 
 /**  The query picture of a search by image, as the window shows it. */
@@ -836,6 +884,8 @@ export type SearchResponse_Deserialize = {
 	parts: string[],
 	/**  Events whose summary has every word of the query. */
 	events: EventInfo_Deserialize[],
+	/**  The API embedding spaces that answered, by name. Empty: the models on this PC did. */
+	answered_by: string[],
 };
 
 export type SearchResponse_Serialize = {
@@ -853,6 +903,8 @@ export type SearchResponse_Serialize = {
 	parts: string[],
 	/**  Events whose summary has every word of the query. */
 	events: EventInfo_Serialize[],
+	/**  The API embedding spaces that answered, by name. Empty: the models on this PC did. */
+	answered_by: string[],
 };
 
 export type Settings = Settings_Serialize | Settings_Deserialize;
@@ -878,6 +930,8 @@ export type Settings_Deserialize = {
 	store_gps?: boolean,
 	/**  Write a caption for each picture and read the text in it when a folder is indexed. */
 	describe?: boolean,
+	/**  The API embedding spaces search uses. Default: none. */
+	spaces?: ActiveSpaces_Deserialize,
 };
 
 export type Settings_Serialize = {
@@ -901,11 +955,65 @@ export type Settings_Serialize = {
 	store_gps: boolean,
 	/**  Write a caption for each picture and read the text in it when a folder is indexed. */
 	describe: boolean,
+	/**  The API embedding spaces search uses. Default: none. */
+	spaces: ActiveSpaces_Serialize,
 };
 
 export type SkippedCount = {
 	kind: string,
 	count: number,
+};
+
+/**  What an embedding space from an API holds, one vector per picture. */
+export type SpaceKind = 
+/**  The picture itself; a text query is compared with it directly. */
+"pictures" | 
+/**  The picture's caption. */
+"captions";
+
+/**  An API embedding space, and how far it is built in one folder. */
+export type SpaceStatus = SpaceStatus_Serialize | SpaceStatus_Deserialize;
+
+/**  An API embedding space, and how far it is built in one folder. */
+export type SpaceStatus_Deserialize = {
+	id: string,
+	label: string,
+	/**  The API's name, and the model the vectors come from. */
+	api: string,
+	model: string,
+	kind?: SpaceKind | null,
+	dim: number,
+	/**  The folder has this space, complete or not. */
+	exists: boolean,
+	/**  Pictures with a vector, and pictures that would have one in a complete space. */
+	done: number,
+	total: number,
+	/**  Why the space cannot be used or built as it is, when it cannot. */
+	stale?: string | null,
+	/**  List price of the vectors still to make. */
+	estimate_usd: number | null,
+	key_saved: boolean,
+};
+
+/**  An API embedding space, and how far it is built in one folder. */
+export type SpaceStatus_Serialize = {
+	id: string,
+	label: string,
+	/**  The API's name, and the model the vectors come from. */
+	api: string,
+	model: string,
+	kind: SpaceKind | null,
+	dim: number,
+	/**  The folder has this space, complete or not. */
+	exists: boolean,
+	/**  Pictures with a vector, and pictures that would have one in a complete space. */
+	done: number,
+	total: number,
+	/**  Why the space cannot be used or built as it is, when it cannot. */
+	stale: string | null,
+	/**  List price of the vectors still to make. */
+	estimate_usd: number | null,
+	key_saved: boolean,
 };
 
 /**  What a paid run would cost, before it starts. */
@@ -936,7 +1044,9 @@ export type Stage =
  */
 "kinds" | 
 /**  Grouping dated pictures into events. */
-"events";
+"events" | 
+/**  Building an embedding space from an API: not part of a scan, started on its own. */
+"space";
 
 /**  What one request used. Zero for a model on this PC. */
 export type Usage = {

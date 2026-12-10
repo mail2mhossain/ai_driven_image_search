@@ -5,6 +5,7 @@
 mod commands;
 mod engine_commands;
 mod search_commands;
+mod space_commands;
 
 use smriti_core::{DownloadProgress, HardwareInfo, Profile, Progress, WindowState};
 use smriti_inference::{Engine, EngineConfig, Kind};
@@ -227,6 +228,9 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         search_commands::point_at,
         search_commands::events,
         search_commands::rerank,
+        space_commands::spaces,
+        space_commands::build_space,
+        space_commands::delete_space,
         search_commands::open_query_picture,
         search_commands::search_image,
         engine_commands::engine_options,

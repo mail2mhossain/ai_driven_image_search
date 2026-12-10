@@ -9,6 +9,7 @@ pub mod openai;
 pub mod outbound;
 pub mod registry;
 pub mod router;
+pub mod spaces;
 pub mod transport;
 
 pub use keys::{CredentialStore, KeyStore, MemoryKeys};

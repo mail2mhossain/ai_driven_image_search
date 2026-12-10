@@ -849,14 +849,19 @@ Tasks:
       space stored in `extra_vecs` (flat
       per-image price, about $6 for a 50,000-photo folder at list price). Anthropic and OpenAI
       have no image embedding, so there is nothing to build for them here.
+      *As built: the space `gemini-pictures` (`crates/providers/src/spaces.rs`), gemini-embedding-2 at 768 numbers a vector, brought to length one here. One vector per picture, made from the stored thumbnail through the one function that may send a picture; objects get none, so the boxes of a text search still come from SigLIP. The vector is keyed by the picture (asset id), not by the item as first drawn, so it outlives a change of the local model profile. One request per picture, four in flight: the batch route was not used because it could not be checked without a key. **Not run against the real API.***
 - [ ] `TextEncoder` implementations for OpenAI and Gemini text embeddings, as an additional
       caption space, each
       with its own name and dimension.
-- [ ] Space management: create, build in the background, show coverage, switch the active space
+      *As built: `gemini-captions` (768), `openai-captions-small` (1536) and `openai-captions-large` (3072), each a space of its own. A caption that is written again loses its vector in these spaces, and the space counts as incomplete until "Build the rest". **Not run against the real APIs.***
+- [x] Space management: create, build in the background, show coverage, switch the active space
       per search type, delete. The local spaces cannot be deleted.
-- [ ] Search routing: the space chosen in Settings is used when it is complete and the API is
+      *As built: Settings → Embedding spaces. A build is a run of the folder like a scan (same progress, Stop, one run per folder at a time); a stopped or failed run keeps its vectors and the next one makes only what is missing. A picture the API declines gets a vector of zeros so that the space can be complete, and is never found through it. Deleting removes the vectors and the search file on this PC; the screen says nothing is deleted at the provider. The store refuses to delete `sem`, `inst` and `cap`. The active space is one setting for all folders, per list: query against the pictures, query against the descriptions. Search by image always uses the local models: it would have to send the query picture. Pictures added by a later scan are not sent on their own; the space shows as incomplete until it is built further.*
+- [x] Search routing: the space chosen in Settings is used when it is complete and the API is
       reachable; otherwise the local space answers, with a visible note.
-- [ ] Stale-space handling when a provider retires or changes a model.
+      *As built: `ask_spaces` in `src-tauri/src/space_commands.rs`. A space answers only if every folder searched has it, made with the model this version uses, with a vector for every picture, and query text may be sent, and the API answers in 8 seconds (one try). Otherwise the model on this PC answers that list and the note says which space did not and why. Folders are never mixed: scores of two spaces cannot be compared. When a space answers, the results say so by name.*
+- [x] Stale-space handling when a provider retires or changes a model.
+      *As built: a space records its model and vector size. If this version names another model for it, or does not know the space at all, it is shown as stale, is not searched, cannot be built further and can only be deleted. A reply of another size than the space's is refused ("the model may have been changed") and the local model answers. A model retired at the provider while this version still names it shows as the API's error in the search note; nothing marks the space by itself.*
 
 Local and API in this phase: the constraints are shown when a space is created: every photo in
 the folder is sent once, the space cannot be searched offline, and it is tied to one model.
@@ -866,6 +871,29 @@ the folder is sent once, the space cannot be searched offline, and it is tied to
 **Exit check:** a Gemini joint space builds for a confirmed folder and answers a text query; with
 the network disabled the same query is answered from the local space with a visible note;
 gold-set comparison of local against API spaces recorded.
+
+---
+
+**State of the phase.** Everything is built. What can be tested with no key is tested:
+- the clients against stored replies (`embedding_spaces_through_the_router`): the request sent,
+  length one, the ledger entry, an unconfirmed folder sends nothing, a reply of the wrong size,
+  no key, no network;
+- building, stopping, continuing and deleting a space with a stand-in encoder
+  (`a_space_is_built_stopped_continued_and_deleted`);
+- the whole path from the index to a ranked result without the API (`smriti-cli space-check`):
+  the folder's own picture vectors are copied into a space, and all 64 gold queries come back
+  with the same 20 pictures in the same order as from the local space;
+- in the window: with `gemini-pictures` chosen and not built, a search is answered by the
+  local model with the note "…has not been built in every folder searched, so the picture
+  model on this PC answered"; with query text not to be sent, the note says that instead.
+
+**Exit check: open.** No request has been made to Gemini or OpenAI, so three things are owed and
+need a key: that a Gemini space builds in a confirmed folder and answers a query; the same
+query with the network off (the fallback is tested with a stand-in for the network, not by
+pulling the cable); and the gold-set comparison, for which there is `smriti-cli eval-spaces
+<folder id>`: it prints the gold set with the local models and with each complete API space.
+Until that comparison exists, nothing says an API space finds pictures better, and the
+settings screen says so.
 
 ---
 

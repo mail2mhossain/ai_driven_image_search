@@ -66,6 +66,19 @@ export default function App() {
     [bump, refreshFolders, models.refresh],
   );
 
+  // Build an embedding space from an API in a folder: a run like a scan, with its own stage.
+  const buildSpace = useCallback(
+    (id: string, space: string, overLimit: boolean) => {
+      const channel = new Channel<Progress>();
+      channel.onmessage = (p) => {
+        setProgress((all) => ({ ...all, [id]: p }));
+        if (!active(p)) bump(id);
+      };
+      commands.buildSpace(id, space, overLimit, channel).catch((e) => setProblem(String(e)));
+    },
+    [bump],
+  );
+
   if (!folders || !settings) return null;
 
   const tab = (name: Screen, label: string) => (
@@ -94,7 +107,7 @@ export default function App() {
         <div className="flex-1" />
         {running.length > 0 && (
           <button onClick={() => setScreen("folders")} className="text-soft hover:text-ink">
-            Indexing {running.map((p) => folders.find((f) => f.id === p.folder_id)?.display_name).join(", ")}…
+            {running.every((p) => p.stage === "space") ? "Building a space in" : "Indexing"} {running.map((p) => folders.find((f) => f.id === p.folder_id)?.display_name).join(", ")}…
           </button>
         )}
         {folders.length > 0 && screen === "gallery" && (
@@ -155,7 +168,7 @@ export default function App() {
             onProblem={setProblem}
           />
         )}
-        {screen === "settings" && <SettingsScreen settings={settings} models={models} onChange={(s) => commands.setSettings(s).then(setSettings).then(models.refresh)} />}
+        {screen === "settings" && <SettingsScreen folders={folders} progress={progress} onBuildSpace={buildSpace} settings={settings} models={models} onChange={(s) => commands.setSettings(s).then(setSettings).then(models.refresh)} />}
       </main>
 
       {/* Required on every screen: it lives in the frame, outside <main>. */}

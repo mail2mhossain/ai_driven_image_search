@@ -81,6 +81,12 @@ impl Router {
         }
     }
 
+    /// An API embedding space, for building it in a folder or for asking it a query.
+    pub fn space(&self, id: &str, consent: Consent, policy: Policy) -> EngineResult<crate::spaces::ApiSpace> {
+        let info = crate::spaces::space(id).ok_or_else(|| EngineError::new(ErrorKind::NotAvailable, format!("This version has no embedding space \"{id}\".")))?;
+        Ok(crate::spaces::ApiSpace { info, key: self.keys.read(info.engine)?, transport: self.transport.clone(), limiter: Limiter::shared(), consent, policy, sink: self.sink.clone() })
+    }
+
     /// The Test button: the sample picture that ships with the app, described by the API's
     /// cheapest model. Nothing of the user's is sent.
     pub fn test(&self, engine: &str) -> EngineResult<KeyTest> {

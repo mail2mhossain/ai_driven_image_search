@@ -3,16 +3,20 @@ import { useEffect, useState } from "react";
 import {
   commands,
   type GraphicsUse,
+  type Folder_Serialize as Folder,
   type HardwareInfo_Serialize as Hardware,
+  type Progress_Serialize as Progress,
   type Profile,
   type Settings_Serialize as Settings,
 } from "./bindings";
 import { EnginesSection, KeysSection, SpendingSection } from "./Engines";
 import { bytes } from "./format";
+import { SpacesSection } from "./Spaces";
 import { ModelDownload, type ModelsState } from "./Models";
 
 type Tab =
   | "engines"
+  | "spaces"
   | "models"
   | "keys"
   | "spending"
@@ -21,6 +25,7 @@ type Tab =
   | "about";
 const TABS: [Tab, string][] = [
   ["engines", "Engines"],
+  ["spaces", "Embedding spaces"],
   ["models", "Models"],
   ["keys", "API keys"],
   ["spending", "Spending"],
@@ -61,10 +66,16 @@ export default function SettingsScreen({
   settings,
   models,
   onChange,
+  folders,
+  progress,
+  onBuildSpace,
 }: {
   settings: Settings;
   models: ModelsState;
   onChange: (s: Settings) => void;
+  folders: Folder[];
+  progress: Record<string, Progress>;
+  onBuildSpace: (folderId: string, space: string, overLimit: boolean) => void;
 }) {
   const [hardware, setHardware] = useState<Hardware | null>(null);
   const [tab, setTab] = useState<Tab>("engines");
@@ -215,6 +226,7 @@ export default function SettingsScreen({
               keysVersion={keysVersion}
             />
           )}
+          {tab === "spaces" && <SpacesSection settings={settings} onChange={onChange} folders={folders} progress={progress} onBuild={onBuildSpace} />}
           {tab === "keys" && (
             <KeysSection onChanged={() => setKeysVersion((v) => v + 1)} />
           )}

@@ -19,3 +19,4 @@ smriti-inference.workspace = true
 roaring = "0.11"
 smriti-pipeline.workspace = true
 smriti-search.workspace = true
+smriti-providers.workspace = true

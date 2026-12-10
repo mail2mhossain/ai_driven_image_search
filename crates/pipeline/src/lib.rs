@@ -11,6 +11,7 @@ pub mod decode;
 mod describe;
 pub mod kinds;
 pub mod geocode;
+pub mod spaces;
 
 pub use describe::LocalDescriber;
 

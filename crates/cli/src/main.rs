@@ -25,6 +25,9 @@
 //!   smriti-cli search-parts <id[,id]> <text> <part | part>   search by text with the parts given by hand
 //!   smriti-cli translate <text>...          Bengali to English with the model on this PC
 //!   smriti-cli events <id[,id]>             the events of a folder
+//!   smriti-cli spaces <id[,id]>             the API embedding spaces of a folder
+//!   smriti-cli eval-spaces <id> [gold file] the gold set with the local models and with each complete API space (sends the queries; needs the key saved in the app)
+//!   smriti-cli space-check <id> [gold file] search through a space copied from the local vectors: no API, same ranking
 //!   smriti-cli captions <id>                every caption and text in a folder's index
 //!   smriti-cli kinds <id>                   each picture's kind (photo, screenshot, document, graphic) and margin
 //!   smriti-cli facets <id[,id]>             the years, places, cameras and kinds to filter by
@@ -166,6 +169,9 @@ fn main() -> Result<()> {
         Some("search-parts") => search::text_parts(profile, use_gpu, arg(1)?, arg(2)?, arg(3)?, 20)?,
         Some("translate") => search::translate(profile, use_gpu, &args[1..])?,
         Some("events") => search::events(arg(1)?)?,
+        Some("spaces") => search::spaces(arg(1)?)?,
+        Some("eval-spaces") => search::eval_spaces(profile, use_gpu, arg(1)?, Path::new(args.get(2).map_or("eval/gold.tsv", String::as_str)))?,
+        Some("space-check") => search::space_check(profile, use_gpu, arg(1)?, Path::new(args.get(2).map_or("eval/gold.tsv", String::as_str)))?,
         Some("eval-text") => search::eval_text(profile, use_gpu, arg(1)?, Path::new(args.get(2).map_or("eval/gold.tsv", String::as_str)))?,
         Some("captions") => {
             let store = store()?;

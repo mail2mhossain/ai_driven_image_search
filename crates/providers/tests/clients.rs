@@ -247,3 +247,75 @@ fn search_roles_fall_back_to_local_with_a_note() {
     let (order, note) = r.rerank("a red house", &thumbs, Consent::Folder { confirmed: true });
     assert!(order == [0, 1, 2] && note.unwrap().contains("quota or spending limit"));
 }
+
+/// No network at all.
+struct Down;
+
+impl Transport for Down {
+    fn post(&self, _: &Request, _: Duration) -> EngineResult<Reply> {
+        Err(EngineError::new(ErrorKind::Unreachable, "The API cannot be reached. Check the network."))
+    }
+}
+
+#[test]
+fn embedding_spaces_through_the_router() {
+    use smriti_providers::Policy;
+    let reply = |body: Value| Arc::new(Playback { status: 200, body: body.to_string(), sent: Mutex::new(Vec::new()) });
+    let mut values = vec![0.0f32; 768];
+    (values[0], values[1]) = (3.0, 4.0);
+
+    // A picture into Gemini's space: sent as a thumbnail, back with length one, and paid for.
+    let transport = reply(json!({"embedding": {"values": values}}));
+    let (routed, ledger) = router(transport.clone(), Engines::default(), &["gemini"]);
+    let space = routed.space("gemini-pictures", Consent::Sample, Policy::INDEXING).unwrap();
+    let v = JointEncoder::embed_images(&space, &[sample()]).unwrap().remove(0);
+    assert_eq!((v.len(), v[0], v[1]), (768, 0.6, 0.8));
+    let q = JointEncoder::embed_text(&space, &["a rooftop"]).unwrap().remove(0);
+    assert_eq!(q.len(), 768);
+    {
+        let sent = transport.sent.lock().unwrap();
+        assert!(sent[0].0.ends_with("gemini-embedding-2:embedContent"));
+        assert_eq!(sent[0].2["output_dimensionality"], 768);
+        assert!(sent[0].2["content"]["parts"][0]["inline_data"]["data"].as_str().is_some_and(|d| d.len() > 1000));
+        assert_eq!(sent[1].2["content"]["parts"][0]["text"], "task: search result | query: a rooftop");
+        assert_eq!(sent[1].3, Policy::INDEXING.timeout);
+    }
+    {
+        let ledger = ledger.lock().unwrap();
+        assert_eq!((ledger[0].0.as_str(), ledger[0].1.as_str(), ledger[0].2.cost_usd), ("gemini", "gemini-embedding-2", 0.00012));
+        assert!(ledger[1].2.input_tokens > 0 && ledger[1].2.cost_usd > 0.0);
+    }
+    // A folder that was not confirmed sends nothing.
+    let unconfirmed = routed.space("gemini-pictures", Consent::Folder { confirmed: false }, Policy::INDEXING).unwrap();
+    assert_eq!(JointEncoder::embed_images(&unconfirmed, &[sample()]).unwrap_err().kind, ErrorKind::NotConfirmed);
+    assert_eq!(transport.sent.lock().unwrap().len(), 2);
+
+    // The model answers with another size: it was changed, and the vector is not taken.
+    let (changed, _) = router(Playback::new(200, "gemini_embedding"), Engines::default(), &["gemini"]);
+    let e = TextEncoder::embed_query(&changed.space("gemini-captions", Consent::Sample, Policy::SEARCH).unwrap(), "x").unwrap_err();
+    assert_eq!(e.kind, ErrorKind::BadReply);
+    assert!(e.message.contains("768"));
+
+    // OpenAI: captions only, the model's full size, the tokens it billed.
+    let mut values = vec![0.0f32; 1536];
+    values[7] = 2.0;
+    let transport = reply(json!({"data": [{"embedding": values}], "usage": {"total_tokens": 9}}));
+    let (routed, ledger) = router(transport.clone(), Engines::default(), &["openai"]);
+    let space = routed.space("openai-captions-small", Consent::Sample, Policy::SEARCH).unwrap();
+    assert_eq!(TextEncoder::embed_passages(&space, &["a woman on a rooftop"]).unwrap()[0][7], 1.0);
+    assert_eq!(JointEncoder::embed_images(&space, &[sample()]).unwrap_err().kind, ErrorKind::NotAvailable);
+    {
+        let sent = transport.sent.lock().unwrap();
+        assert_eq!((sent.len(), &sent[0].2["model"], sent[0].2.get("dimensions")), (1, &json!("text-embedding-3-small"), None));
+    }
+    assert_eq!(ledger.lock().unwrap()[0].2.input_tokens, 9);
+
+    // No key, no such space, no network: each is an error the search turns into a note.
+    assert_eq!(routed.space("gemini-pictures", Consent::Sample, Policy::SEARCH).err().unwrap().kind, ErrorKind::NoKey);
+    assert_eq!(routed.space("clip-pictures", Consent::Sample, Policy::SEARCH).err().unwrap().kind, ErrorKind::NotAvailable);
+    let store = MemoryKeys::default();
+    store.save("gemini", "test-key").unwrap();
+    let offline = Router { engines: Engines::default(), send_query_text: true, keys: Arc::new(store), transport: Arc::new(Down), sink: Arc::new(|_, _, _| {}) };
+    let e = JointEncoder::embed_text(&offline.space("gemini-pictures", Consent::Sample, Policy::SEARCH).unwrap(), &["a rooftop"]).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Unreachable);
+}

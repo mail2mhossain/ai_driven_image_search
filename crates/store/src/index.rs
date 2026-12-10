@@ -86,6 +86,11 @@ ALTER TABLE assets ADD COLUMN event_id INTEGER;
 CREATE INDEX assets_event ON assets(event_id) WHERE event_id IS NOT NULL;
 CREATE VIRTUAL TABLE events_fts USING fts5(title, summary, place,
     tokenize=\"unicode61 categories 'L* N* Co Mn Mc'\");
+", "
+-- Phase 6. An API embedding space holds one vector per picture in extra_vecs: of the picture
+-- itself ('pictures') or of its caption ('captions'). owner_id is the asset id for both.
+-- kind is NULL for the spaces of the models on this PC.
+ALTER TABLE spaces ADD COLUMN kind TEXT;
 "];
 
 /// Held by the one process that writes an index. A second writer is refused.
@@ -248,6 +253,23 @@ const EVENT_COLUMNS: &str = "SELECT e.id, e.start_at, e.end_at, e.count, e.title
 /// Pictures a search may return: their file is still there.
 const PRESENT: &str = "a.id IN (SELECT asset_id FROM files WHERE missing = 0)";
 
+/// The spaces of the models on this PC, kept in columns of `items` and `assets`.
+fn local_space(name: &str) -> bool {
+    matches!(name, "sem" | "inst" | "cap")
+}
+
+/// An API embedding space as the index records it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SpaceRow {
+    pub name: String,
+    pub model: String,
+    pub dim: usize,
+    /// "pictures" or "captions".
+    pub kind: String,
+    /// Vectors it holds.
+    pub count: usize,
+}
+
 pub fn f16_bytes(v: &[f32]) -> Vec<u8> {
     v.iter().flat_map(|&x| half::f16::from_f32(x).to_le_bytes()).collect()
 }
@@ -404,6 +426,8 @@ impl IndexDb {
             "UPDATE assets SET caption = ?2, ocr_text = ?3, text_model = ?4, cap_vec = ?5, text_status = 'done' WHERE id = ?1",
             params![asset_id, text.caption, ocr, text.text_model, cap_vec.map(f16_bytes)],
         )?;
+        // A vector an API made of the caption before this one says nothing about it.
+        tx.execute("DELETE FROM extra_vecs WHERE owner_id = ?1 AND space IN (SELECT name FROM spaces WHERE kind = 'captions')", [asset_id])?;
         let searched = ocr.map(|t| if text.search_extra.is_empty() { t.to_owned() } else { format!("{t}\n{}", text.search_extra) });
         tx.execute("UPDATE assets_fts SET caption = ?2, ocr_text = ?3 WHERE rowid = ?1", params![asset_id, smriti_core::keywords::fold(text.caption), searched.as_deref().map(smriti_core::keywords::fold)])?;
         tx.commit()?;
@@ -429,6 +453,8 @@ impl IndexDb {
         tx.execute("UPDATE assets SET caption = NULL, ocr_text = NULL, tags = NULL, cap_vec = NULL, text_model = NULL, text_status = 'pending' WHERE text_status IN ('done', 'error', 'pending')", [])?;
         tx.execute("UPDATE assets_fts SET caption = NULL, ocr_text = NULL, tags = NULL", [])?;
         tx.execute("DELETE FROM spaces WHERE name = 'cap'", [])?;
+        // An API caption space stays, empty: it is built again from the new captions.
+        tx.execute("DELETE FROM extra_vecs WHERE space IN (SELECT name FROM spaces WHERE kind = 'captions')", [])?;
         tx.commit()?;
         Ok(())
     }
@@ -472,15 +498,83 @@ impl IndexDb {
     pub fn clear_vectors(&mut self) -> Result<()> {
         let tx = self.db.transaction()?;
         tx.execute("DELETE FROM items", [])?;
-        tx.execute("DELETE FROM spaces", [])?;
+        // An API space is kept: its vectors belong to the pictures, whatever model is used here.
+        tx.execute("DELETE FROM spaces WHERE kind IS NULL", [])?;
         tx.execute("UPDATE assets SET visual_status = 'pending', object_status = 'pending', classes = NULL WHERE visual_status IN ('done', 'pending') AND width IS NOT NULL", [])?;
         tx.execute("UPDATE assets_fts SET classes = NULL", [])?;
         tx.commit()?;
         Ok(())
     }
 
-    /// How many vectors a space holds ("sem", "inst" or "cap").
+    /// The API embedding spaces of this folder.
+    pub fn api_spaces(&self) -> Result<Vec<SpaceRow>> {
+        let mut q = self.db.prepare("SELECT s.name, s.model, s.dim, s.kind, (SELECT COUNT(*) FROM extra_vecs e WHERE e.space = s.name) FROM spaces s WHERE s.kind IS NOT NULL ORDER BY s.name")?;
+        let rows = q.query_map([], |r| Ok(SpaceRow { name: r.get(0)?, model: r.get(1)?, dim: r.get::<_, i64>(2)? as usize, kind: r.get(3)?, count: r.get::<_, i64>(4)? as usize }))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Start an API embedding space, or leave the one of that name as it is.
+    pub fn create_space(&self, name: &str, model: &str, dim: usize, kind: smriti_core::SpaceKind) -> Result<()> {
+        anyhow::ensure!(!local_space(name), "{name} is a space of the models on this PC");
+        self.db.execute("INSERT OR IGNORE INTO spaces (name, model, dim, preprocessing, kind) VALUES (?1, ?2, ?3, 'f16', ?4)", params![name, model, dim as i64, kind.as_str()])?;
+        Ok(())
+    }
+
+    /// Delete an API embedding space and its vectors. The spaces of the models on this PC
+    /// cannot be deleted.
+    pub fn delete_space(&mut self, name: &str) -> Result<()> {
+        anyhow::ensure!(!local_space(name), "the spaces of the models on this PC cannot be deleted");
+        let tx = self.db.transaction()?;
+        tx.execute("DELETE FROM extra_vecs WHERE space = ?1", [name])?;
+        tx.execute("DELETE FROM spaces WHERE name = ?1 AND kind IS NOT NULL", [name])?;
+        tx.execute("DELETE FROM meta WHERE key = ?1", [format!("{name}_cache")])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn space_wants(kind: smriti_core::SpaceKind) -> String {
+        let what = match kind {
+            smriti_core::SpaceKind::Pictures => "a.visual_status IN ('done', 'pending') AND a.width IS NOT NULL",
+            smriti_core::SpaceKind::Captions => "a.caption IS NOT NULL AND a.caption != ''",
+        };
+        format!("{what} AND {PRESENT}")
+    }
+
+    /// Pictures a complete space of this kind has a vector for: those with a thumbnail, or
+    /// with a caption, whose file is still there.
+    pub fn space_total(&self, kind: smriti_core::SpaceKind) -> Result<usize> {
+        Ok(self.db.query_row(&format!("SELECT COUNT(*) FROM assets a WHERE {}", Self::space_wants(kind)), [], |r| r.get::<_, i64>(0))? as usize)
+    }
+
+    /// The pictures a space has no vector for yet: asset id and what is to be embedded, the
+    /// path of the thumbnail or the caption.
+    pub fn space_waiting(&self, name: &str, kind: smriti_core::SpaceKind) -> Result<Vec<(i64, String)>> {
+        let column = if kind == smriti_core::SpaceKind::Pictures { "a.file_hash" } else { "a.caption" };
+        let mut q = self.db.prepare(&format!("SELECT a.id, {column} FROM assets a WHERE {} AND a.id NOT IN (SELECT owner_id FROM extra_vecs WHERE space = ?1) ORDER BY a.id", Self::space_wants(kind)))?;
+        let rows = q.query_map([name], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+        let mut waiting: Vec<(i64, String)> = rows.collect::<rusqlite::Result<_>>()?;
+        if kind == smriti_core::SpaceKind::Pictures {
+            for (_, what) in &mut waiting {
+                *what = crate::thumb_path(&self.dir, what).to_string_lossy().into_owned();
+            }
+        }
+        Ok(waiting)
+    }
+
+    pub fn add_space_vectors(&mut self, name: &str, vectors: &[(i64, Vec<f32>)]) -> Result<()> {
+        let tx = self.db.transaction()?;
+        for (asset_id, v) in vectors {
+            tx.execute("INSERT OR REPLACE INTO extra_vecs (space, owner_id, vec) VALUES (?1, ?2, ?3)", params![name, asset_id, f16_bytes(v)])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// How many vectors a space holds: "sem", "inst", "cap" or an API space.
     pub fn vector_count(&self, space: &str) -> Result<usize> {
+        if !local_space(space) {
+            return Ok(self.db.query_row("SELECT COUNT(*) FROM extra_vecs WHERE space = ?1", [space], |r| r.get::<_, i64>(0))? as usize);
+        }
         if space == "cap" {
             return Ok(self.db.query_row("SELECT COUNT(*) FROM assets WHERE cap_vec IS NOT NULL", [], |r| r.get::<_, i64>(0))? as usize);
         }
@@ -492,6 +586,15 @@ impl IndexDb {
     /// whole picture), the 16-bit floats as bytes.
     /// A caption's vector belongs to the picture, not to an item: its item id is -1.
     pub fn each_vector(&self, space: &str, f: &mut VectorVisitor) -> Result<()> {
+        if !local_space(space) {
+            // An API space has one vector per picture: read like a whole picture.
+            let mut q = self.db.prepare("SELECT owner_id, vec FROM extra_vecs WHERE space = ?1 ORDER BY owner_id")?;
+            let mut rows = q.query([space])?;
+            while let Some(r) = rows.next()? {
+                f(-1, r.get(0)?, -1, r.get_ref(1)?.as_blob()?)?;
+            }
+            return Ok(());
+        }
         let sql = if space == "cap" {
             "SELECT -1, id, -1, cap_vec FROM assets WHERE cap_vec IS NOT NULL ORDER BY id".to_owned()
         } else {

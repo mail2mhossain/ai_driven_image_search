@@ -257,6 +257,9 @@ pub struct Progress {
     /// Pictures with their caption and text.
     pub text_done: u32,
     pub text_total: u32,
+    /// Vectors of the API embedding space being built.
+    pub space_done: u32,
+    pub space_total: u32,
 }
 
 /// What an indexing run is doing.
@@ -277,12 +280,72 @@ pub enum Stage {
     Kinds,
     /// Grouping dated pictures into events.
     Events,
+    /// Building an embedding space from an API: not part of a scan, started on its own.
+    Space,
 }
 
 impl Progress {
     pub fn new(folder_id: &str) -> Progress {
-        Progress { folder_id: folder_id.to_owned(), state: RunState::Idle, scanning: false, found: 0, done: 0, unchanged: 0, linked: 0, added: 0, errors: 0, message: None, stage: Stage::Catalogue, vectors_done: 0, vectors_total: 0, objects_done: 0, objects_total: 0, text_done: 0, text_total: 0 }
+        Progress { folder_id: folder_id.to_owned(), state: RunState::Idle, scanning: false, found: 0, done: 0, unchanged: 0, linked: 0, added: 0, errors: 0, message: None, stage: Stage::Catalogue, vectors_done: 0, vectors_total: 0, objects_done: 0, objects_total: 0, text_done: 0, text_total: 0, space_done: 0, space_total: 0 }
     }
+}
+
+/// What an embedding space from an API holds, one vector per picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum SpaceKind {
+    /// The picture itself; a text query is compared with it directly.
+    Pictures,
+    /// The picture's caption.
+    Captions,
+}
+
+impl SpaceKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SpaceKind::Pictures => "pictures",
+            SpaceKind::Captions => "captions",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<SpaceKind> {
+        match text {
+            "pictures" => Some(SpaceKind::Pictures),
+            "captions" => Some(SpaceKind::Captions),
+            _ => None,
+        }
+    }
+}
+
+/// The API embedding space a text search uses for each of its two vector lists.
+/// None, the default: the models on this PC.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(default)]
+pub struct ActiveSpaces {
+    pub pictures: Option<String>,
+    pub captions: Option<String>,
+}
+
+/// An API embedding space, and how far it is built in one folder.
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+pub struct SpaceStatus {
+    pub id: String,
+    pub label: String,
+    /// The API's name, and the model the vectors come from.
+    pub api: String,
+    pub model: String,
+    pub kind: Option<SpaceKind>,
+    pub dim: u32,
+    /// The folder has this space, complete or not.
+    pub exists: bool,
+    /// Pictures with a vector, and pictures that would have one in a complete space.
+    pub done: u32,
+    pub total: u32,
+    /// Why the space cannot be used or built as it is, when it cannot.
+    pub stale: Option<String>,
+    /// List price of the vectors still to make.
+    pub estimate_usd: f64,
+    pub key_saved: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Type)]
@@ -479,6 +542,8 @@ pub struct SearchResponse {
     pub parts: Vec<String>,
     /// Events whose summary has every word of the query.
     pub events: Vec<EventInfo>,
+    /// The API embedding spaces that answered, by name. Empty: the models on this PC did.
+    pub answered_by: Vec<String>,
 }
 
 /// The top results put in a new order by a model that looked at them.
@@ -596,11 +661,13 @@ pub struct Settings {
     pub store_gps: bool,
     /// Write a caption for each picture and read the text in it when a folder is indexed.
     pub describe: bool,
+    /// The API embedding spaces search uses. Default: none.
+    pub spaces: ActiveSpaces,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { graphics_use: GraphicsUse::Auto, selected_folder: None, window: None, profile: None, max_objects: MAX_OBJECTS as u32, engines: Engines::default(), spending_limit_usd: 5.0, cpu_threads: 0, send_query_text: false, store_gps: true, describe: true }
+        Settings { graphics_use: GraphicsUse::Auto, selected_folder: None, window: None, profile: None, max_objects: MAX_OBJECTS as u32, engines: Engines::default(), spending_limit_usd: 5.0, cpu_threads: 0, send_query_text: false, store_gps: true, describe: true, spaces: ActiveSpaces::default() }
     }
 }
 

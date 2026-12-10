@@ -155,17 +155,21 @@ pub fn search_text(app: AppHandle, state: State<AppState>, query: String, folder
     // What an API made of the query beyond its filters. A Bengali query stays the query,
     // with the API's English beside it; an English one is searched in the API's wording.
     let bengali = local.visual_query.chars().any(|c| ('\u{0980}'..='\u{09FF}').contains(&c));
-    let (words, asked) = if parsed == local {
+    let (words, mut asked) = if parsed == local {
         (parsed.visual_query.clone(), smriti_search::Asked::default())
     } else {
-        let asked = smriti_search::Asked { english: bengali.then(|| parsed.visual_query.clone()), rewrites: parsed.rewrites.clone(), parts: parsed.sub_queries.clone() };
+        let asked = smriti_search::Asked { english: bengali.then(|| parsed.visual_query.clone()), rewrites: parsed.rewrites.clone(), parts: parsed.sub_queries.clone(), ..Default::default() };
         (if bengali { local.visual_query.clone() } else { parsed.visual_query.clone() }, asked)
     };
     let (filters, mut chips) = smriti_core::query::combine(&parsed, &filters);
     name_event(&state, &scopes, &filters, &mut chips);
+    // The API embedding spaces chosen in Settings, where they can answer.
+    let mut notes: Vec<String> = note.into_iter().collect();
+    notes.extend(crate::space_commands::ask_spaces(&app, &state, &scopes, &words, &mut asked));
     let mut response = state.searcher.text_asked(&engine, &scopes, &words, limit.clamp(1, 500) as usize, &smriti_search::Tuning::default(), &filters, &asked).map_err(text)?;
     response.filters = chips;
-    response.note = note;
+    response.note = (!notes.is_empty()).then(|| notes.join(" "));
+    response.answered_by = crate::space_commands::labels(&response.answered_by);
     Ok(response)
 }
 

@@ -126,6 +126,146 @@ pub fn eval_english(profile: Profile, use_gpu: bool, id: &str, gold: &Path) -> R
     Ok(())
 }
 
+/// A check of everything an API embedding space goes through here except the API itself:
+/// the folder's own picture vectors are copied into a space called "selfcheck", which is
+/// then searched the way an API space is. Every query must get the ranking the local space
+/// gives. The space is deleted afterwards.
+pub fn space_check(profile: Profile, use_gpu: bool, id: &str, gold: &Path) -> Result<()> {
+    const NAME: &str = "selfcheck";
+    let engine = models::engine(profile, use_gpu)?;
+    let store = AppStore::open(&smriti_platform::data_dir()?)?;
+    let scope = scopes(&store, id)?;
+    anyhow::ensure!(scope.len() == 1, "one folder at a time");
+    let dir = &scope[0].index_dir;
+    let dim = {
+        let _lock = smriti_store::WriterLock::acquire(dir)?;
+        let mut ix = smriti_store::IndexDb::open(dir)?;
+        ix.delete_space(NAME)?;
+        let (model, dim) = ix.space("sem")?.context("the folder has no picture vectors")?;
+        ix.create_space(NAME, &model, dim, smriti_core::SpaceKind::Pictures)?;
+        let mut rows = Vec::new();
+        for (asset_id, _) in ix.space_waiting(NAME, smriti_core::SpaceKind::Pictures)? {
+            if let Some(v) = ix.whole_item_id(asset_id)?.map(|item| ix.vector("sem", item)).transpose()?.flatten() {
+                rows.push((asset_id, v));
+            }
+        }
+        ix.add_space_vectors(NAME, &rows)?;
+        smriti_store::ensure_cache(&ix, NAME, dim)?;
+        println!("{} vectors copied into the space \"{NAME}\" ({} of {dim} numbers)", rows.len(), model);
+        dim
+    };
+    let searcher = Searcher::default();
+    let model = smriti_store::IndexDb::open(dir)?.space(NAME)?.context("the space was just made")?.0;
+    let problem = searcher.space_problem(&scope, NAME, &model, dim, smriti_core::SpaceKind::Pictures)?;
+    println!("usable: {}", problem.as_deref().map_or("yes".to_owned(), |p| format!("no, it {p}")));
+    println!("with another model: {}", searcher.space_problem(&scope, NAME, "another-model", dim, smriti_core::SpaceKind::Pictures)?.unwrap_or_default());
+    println!("a space that was never built: {}", searcher.space_problem(&scope, "never-built", &model, dim, smriti_core::SpaceKind::Pictures)?.unwrap_or_default());
+    // Pictures only, in English only: one list, so the two rankings can be compared.
+    let tuning = Tuning { caption: 0.0, keywords: 0.0, english: English::Off, ..Tuning::default() };
+    let (mut same, mut queries) = (0, 0);
+    for cols in gold_lines(gold)? {
+        for query in &cols[2..4] {
+            let local = searcher.text_with(&engine, &scope, query, 20, &tuning)?;
+            let asked = Asked { pictures: Some((NAME.to_owned(), engine.embed_text(query)?)), ..Asked::default() };
+            let through = searcher.text_asked(&engine, &scope, query, 20, &tuning, &smriti_core::Filters::default(), &asked)?;
+            anyhow::ensure!(through.answered_by == [NAME], "the space did not answer");
+            queries += 1;
+            same += usize::from(local.hits.iter().map(|h| h.asset_id).eq(through.hits.iter().map(|h| h.asset_id)));
+        }
+    }
+    println!("{same} of {queries} queries: the same 20 pictures in the same order as the local space");
+    drop(searcher);
+    let _lock = smriti_store::WriterLock::acquire(dir)?;
+    smriti_store::IndexDb::open(dir)?.delete_space(NAME)?;
+    for file in std::fs::read_dir(dir.join("cache"))?.flatten().filter(|f| f.file_name().to_string_lossy().starts_with("selfcheck.")) {
+        std::fs::remove_file(file.path())?;
+    }
+    println!("the space \"{NAME}\" is deleted");
+    anyhow::ensure!(problem.is_none() && same == queries, "the check failed");
+    Ok(())
+}
+
+/// The gold set's text queries answered by the models on this PC and by each API embedding
+/// space the folder has complete. This sends every query of the gold set to the space's
+/// API, with the key saved in the app; the cost is printed and is not entered in the
+/// app's ledger.
+pub fn eval_spaces(profile: Profile, use_gpu: bool, id: &str, gold: &Path) -> Result<()> {
+    use smriti_core::SpaceKind;
+    use smriti_core::roles::{JointEncoder, TextEncoder};
+    use std::sync::{Arc, Mutex};
+    let engine = models::engine(profile, use_gpu)?;
+    let store = AppStore::open(&smriti_platform::data_dir()?)?;
+    let scope = scopes(&store, id)?;
+    let searcher = Searcher::default();
+    let gold = gold_lines(gold)?;
+    let spent = Arc::new(Mutex::new(0.0f64));
+    let paid = spent.clone();
+    let router = smriti_providers::Router {
+        engines: Default::default(),
+        send_query_text: true,
+        keys: Arc::new(smriti_providers::CredentialStore::new()),
+        transport: Arc::new(smriti_providers::Http::default()),
+        sink: Arc::new(move |_, _, usage| *paid.lock().unwrap() += usage.cost_usd),
+    };
+    println!("{:<62} {:>7} {:>8} {:>6} {:>10}", "", "first", "in 10", "MRR", "median");
+    let run = |name: &str, column: usize, space: Option<&smriti_providers::spaces::SpaceInfo>| -> Result<()> {
+        let api = space.map(|s| router.space(s.id, smriti_providers::Consent::Sample, smriti_providers::Policy::SEARCH)).transpose()?;
+        let mut score = Score::default();
+        let mut times = Vec::new();
+        for cols in &gold {
+            anyhow::ensure!(cols.len() == 4, "a gold line needs four columns");
+            let targets: Vec<&str> = cols[1].split(',').collect();
+            let query = cols[column].as_str();
+            let started = Instant::now();
+            let mut asked = Asked::default();
+            match (space, &api) {
+                (Some(s), Some(api)) if s.kind == SpaceKind::Pictures => asked.pictures = JointEncoder::embed_text(api, &[query])?.pop().map(|v| (s.id.to_owned(), v)),
+                (Some(s), Some(api)) => asked.captions = Some((s.id.to_owned(), TextEncoder::embed_query(api, query)?)),
+                _ => {}
+            }
+            let r = searcher.text_asked(&engine, &scope, query, 100, &Tuning::default(), &smriti_core::Filters::default(), &asked)?;
+            score.add(r.hits.iter().position(|h| targets.contains(&stem(&h.rel_path))).map(|p| p + 1));
+            times.push(started.elapsed().as_secs_f64() * 1e3);
+        }
+        let n = score.queries.max(1) as f64;
+        times.sort_by(|a, b| a.total_cmp(b));
+        println!("{name:<62} {:>3}/{:<3} {:>8.2} {:>6.3} {:>7.0} ms", score.top1, score.queries, score.top10 as f64 / n, score.reciprocal / n, times[times.len() / 2]);
+        Ok(())
+    };
+    for (language, column) in [("English", 2), ("Bengali", 3)] {
+        run(&format!("{language}, the models on this PC"), column, None)?;
+        for s in smriti_providers::spaces::SPACES {
+            match searcher.space_problem(&scope, s.id, s.model, s.dim, s.kind)? {
+                Some(problem) => println!("{language}, {}: left out, it {problem}", s.label),
+                None => {
+                    if let Err(e) = run(&format!("{language}, {}", s.label), column, Some(s)) {
+                        println!("{language}, {}: {e:#}", s.label);
+                    }
+                }
+            }
+        }
+    }
+    println!("sent to APIs for about ${:.4}", *spent.lock().unwrap());
+    Ok(())
+}
+
+/// The API embedding spaces a folder has.
+pub fn spaces(id: &str) -> Result<()> {
+    let store = AppStore::open(&smriti_platform::data_dir()?)?;
+    for scope in scopes(&store, id)? {
+        let ix = smriti_store::IndexDb::open(&scope.index_dir)?;
+        let rows = ix.api_spaces()?;
+        if rows.is_empty() {
+            println!("{}: no API embedding space", scope.folder_id);
+        }
+        for r in rows {
+            let waiting = smriti_core::SpaceKind::parse(&r.kind).map(|k| ix.space_waiting(&r.name, k).map(|w| w.len())).transpose()?;
+            println!("{}: {} ({}, {} numbers, {}): {} vectors, {} waiting", scope.folder_id, r.name, r.model, r.dim, r.kind, r.count, waiting.map_or("?".to_owned(), |w| w.to_string()));
+        }
+    }
+    Ok(())
+}
+
 /// Compound queries, each with its parts written by hand as a language model would split
 /// it: targets <tab> query <tab> part | part | part. With and without the parts.
 pub fn eval_parts(profile: Profile, use_gpu: bool, id: &str, gold: &Path) -> Result<()> {

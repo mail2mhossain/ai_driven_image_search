@@ -537,7 +537,7 @@ CREATE VIRTUAL TABLE assets_fts USING fts5(caption, ocr_text, classes, tags, fil
 -- vectors of optional API embedding spaces (section 9a); the local spaces use the columns above
 CREATE TABLE extra_vecs (
   space TEXT NOT NULL REFERENCES spaces(name),
-  owner_id INTEGER NOT NULL,               -- items.id for a joint space, assets.id for a caption space
+  owner_id INTEGER NOT NULL,               -- assets.id (as built in Phase 6: one vector per picture in both kinds of space)
   vec BLOB NOT NULL, PRIMARY KEY (space, owner_id)
 );
 CREATE TABLE spaces (name TEXT PRIMARY KEY, model TEXT, dim INTEGER, preprocessing TEXT);

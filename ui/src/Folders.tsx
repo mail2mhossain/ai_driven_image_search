@@ -81,7 +81,7 @@ function FolderCard({ folder, hardware, selected, progress, versions, onChanged,
   };
 
   const button = "rounded-md border border-line px-3 py-1.5 hover:bg-ink/5 disabled:opacity-40";
-  const [stageDone, stageTotal] = !p ? [0, 0] : p.stage === "vectors" ? [p.vectors_done, p.vectors_total] : p.stage === "objects" ? [p.objects_done, p.objects_total] : p.stage === "text" ? [p.text_done, p.text_total] : [p.done, p.found];
+  const [stageDone, stageTotal] = !p ? [0, 0] : p.stage === "vectors" ? [p.vectors_done, p.vectors_total] : p.stage === "objects" ? [p.objects_done, p.objects_total] : p.stage === "text" ? [p.text_done, p.text_total] : p.stage === "space" ? [p.space_done, p.space_total] : [p.done, p.found];
   const percent = stageTotal > 0 ? Math.min(100, (100 * stageDone) / stageTotal) : 0;
   const stageText = (q: Progress) =>
     q.stage === "vectors"
@@ -90,6 +90,8 @@ function FolderCard({ folder, hardware, selected, progress, versions, onChanged,
         ? "Sorting pictures into photos, screenshots, documents and graphics…"
         : q.stage === "events"
         ? "Grouping pictures into events…"
+        : q.stage === "space"
+        ? `Building an embedding space from an API (Settings, Embedding spaces): ${count(q.space_done)} of ${count(q.space_total)} vectors.`
         : q.stage === "text"
         ? `Describing each picture and reading the text in it: ${count(q.text_done)} of ${count(q.text_total)}. Search already works; this adds to it.`
         : `Finding the objects in each picture, for search by image: ${count(q.objects_done)} of ${count(q.objects_total)}`;

@@ -50,7 +50,8 @@ The full design is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | 4 | Descriptions, text in pictures (English and Bengali), keyword search, three-list text search | Built and tested with the local models on the test sets; the API describers and a real photo folder are untested |
 | 5a | Dates, places, cameras and kinds read out of the query (English and Bengali), filters, picture kinds, pointing at a phrase, region select | Built and tested with the local models on the test sets; picture kinds are checked on 64 pictures only |
 | 5b | A Bengali query also searched in English, events, and (with an API) query rewriting, compound queries and reranking | Built. The English version and events are tested with the local models; everything that needs an API is tested against recorded answers only |
-| 6 to 9 | Later phases, packaging | Not started |
+| 6 | Embedding spaces from an API (Gemini for pictures; Gemini and OpenAI for captions) beside the local ones | Built. Tested without a key only; no request has been made to an API, and whether such a space finds pictures better is not measured |
+| 7 to 9 | Later phases, packaging | Not started |
 
 - [docs/PLAN.md](docs/PLAN.md): the phase-by-phase plan.
 - [docs/PHASE0_RESULTS.md](docs/PHASE0_RESULTS.md): what was measured, including what failed.
