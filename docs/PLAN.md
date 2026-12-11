@@ -1002,7 +1002,11 @@ the object cap (nothing here reaches it) and the instance model (DINOv3 not comp
 
 ---
 
-### Phase 9 — macOS port
+### Phase 9 — macOS port (postponed)
+
+> **Postponed on 11 December 2026.** Smriti ships for Windows only for now; there is no Mac to
+> build or test on. Nothing in this phase was started. The platform module stays as it is,
+> so the port remains a phase and not a rewrite.
 
 **Goal:** the same app on macOS, without changing anything above the platform module.
 
