@@ -2,6 +2,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState } from "react";
 import { commands, type DescribePlan, type FileError, type FolderStats, type Folder_Serialize as Folder, type HardwareInfo_Serialize as Hardware, type Progress_Serialize as Progress } from "./bindings";
 import { active, bytes, count, skippedLabel, stagePercent, when } from "./format";
+import { digits, rich, said, t } from "./i18n";
 import IndexesPlace from "./IndexesPlace";
 
 type Props = {
@@ -18,7 +19,7 @@ type Props = {
   onIndexesMoved: () => void;
 };
 
-const pickFolder = () => open({ directory: true, multiple: false, title: "Choose a folder of pictures" });
+const pickFolder = () => open({ directory: true, multiple: false, title: t("Choose a folder of pictures") });
 
 export default function Folders(props: Props) {
   const { folders, onChanged, onScan, onProblem } = props;
@@ -44,24 +45,23 @@ export default function Folders(props: Props) {
       <div className="mx-auto flex max-w-4xl flex-col gap-4 p-6">
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="text-xl font-semibold">Folders</h1>
-            <p className="text-soft">Each folder has its own index. Pictures stay where they are; nothing leaves this PC.</p>
+            <h1 className="text-xl font-semibold">{t("Folders")}</h1>
+            <p className="text-soft">{t("Each folder has its own index. Pictures stay where they are; nothing leaves this PC.")}</p>
           </div>
           <button onClick={add} className="rounded-md bg-accent px-4 py-2 font-semibold text-accent-ink">
-            Add a folder
+            {t("Add a folder")}
           </button>
         </div>
         <label className="flex cursor-pointer items-start gap-3">
           <input type="checkbox" className="mt-1 accent-accent" checked={props.watching} onChange={(e) => props.onWatching(e.target.checked)} />
           <span>
-            <span className="font-semibold">Keep the indexes up to date</span>
+            <span className="font-semibold">{t("Keep the indexes up to date")}</span>
             <span className="block text-soft">
-              Each time Smriti opens it checks these folders for pictures added, changed or deleted while it was closed. While it is open it watches them, and scans one again a few seconds after pictures in it are added, changed, moved or deleted. Such a scan uses the models on this PC only; pictures go to
-              an API only in a scan started here. Off: a folder is scanned when Scan now is pressed.
+              {t("Each time Smriti opens it checks these folders for pictures added, changed or deleted while it was closed. While it is open it watches them, and scans one again a few seconds after pictures in it are added, changed, moved or deleted. Such a scan uses the models on this PC only; pictures go to an API only in a scan started here. Off: a folder is scanned when Scan now is pressed.")}
             </span>
           </span>
         </label>
-        {folders.length === 0 && <p className="rounded-lg border border-dashed border-line p-8 text-center text-soft">Add a folder of pictures to begin.</p>}
+        {folders.length === 0 && <p className="rounded-lg border border-dashed border-line p-8 text-center text-soft">{t("Add a folder of pictures to begin.")}</p>}
         {folders.map((f) => (
           <FolderCard key={f.id} folder={f} hardware={hardware} {...props} />
         ))}
@@ -106,17 +106,17 @@ function FolderCard({ folder, hardware, selected, progress, versions, onChanged,
   const percent = p ? stagePercent(p).percent : 0;
   const stageText = (q: Progress) =>
     q.stage === "vectors"
-      ? `Preparing pictures for search by text: ${count(q.vectors_done)} of ${count(q.vectors_total)}. Search already covers the ones done.`
+      ? t("Preparing pictures for search by text: {done} of {total}. Search already covers the ones done.", { done: count(q.vectors_done), total: count(q.vectors_total) })
       : q.stage === "kinds"
-        ? "Sorting pictures into photos, screenshots, documents and graphics…"
+        ? t("Sorting pictures into photos, screenshots, documents and graphics…")
         : q.stage === "events"
-        ? "Grouping pictures into events and similar shots…"
+        ? t("Grouping pictures into events and similar shots…")
         : q.stage === "space"
-        ? `Building an embedding space from an API (Settings, Embedding spaces): ${count(q.space_done)} of ${count(q.space_total)} vectors.`
+        ? t("Building an embedding space from an API (Settings, Embedding spaces): {done} of {total} vectors.", { done: count(q.space_done), total: count(q.space_total) })
         : q.stage === "text"
-        ? `Describing each picture and reading the text in it: ${count(q.text_done)} of ${count(q.text_total)}. Search already works; this adds to it.`
-        : `Finding the objects in each picture, for search by image: ${count(q.objects_done)} of ${count(q.objects_total)}`;
-  const usd = (v: number | null) => `$${(v ?? 0) < 0.01 ? (v ?? 0).toFixed(4) : (v ?? 0).toFixed(2)}`;
+        ? t("Describing each picture and reading the text in it: {done} of {total}. Search already works; this adds to it.", { done: count(q.text_done), total: count(q.text_total) })
+        : t("Finding the objects in each picture, for search by image: {done} of {total}", { done: count(q.objects_done), total: count(q.objects_total) });
+  const usd = (v: number | null) => digits(`$${(v ?? 0) < 0.01 ? (v ?? 0).toFixed(4) : (v ?? 0).toFixed(2)}`);
   const waiting = plan && plan.enabled && plan.pending > 0 && !busy && !folder.missing ? plan : null;
   const over = (plan?.estimate_usd ?? 0) > (plan?.limit_usd ?? 0);
 
@@ -126,33 +126,33 @@ function FolderCard({ folder, hardware, selected, progress, versions, onChanged,
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-base font-semibold">
             {folder.display_name}
-            {selected === folder.id && <span className="ml-2 rounded bg-accent/15 px-1.5 py-0.5 text-xs font-medium text-accent">shown in the gallery</span>}
+            {selected === folder.id && <span className="ml-2 rounded bg-accent/15 px-1.5 py-0.5 text-xs font-medium text-accent">{t("shown in the gallery")}</span>}
           </h2>
           <p className="selectable truncate text-soft" title={folder.path}>
             {folder.path}
           </p>
         </div>
         <button className={button} onClick={() => onSelect(folder.id)}>
-          Open
+          {t("Open")}
         </button>
       </div>
 
       {folder.missing ? (
-        <p className="mt-3 text-warn">This folder is not there right now. Reconnect its drive, or use Relocate if it moved. Its index is kept.</p>
+        <p className="mt-3 text-warn">{t("This folder is not there right now. Reconnect its drive, or use Relocate if it moved. Its index is kept.")}</p>
       ) : (
         stats && (
           <p className="mt-3 text-soft">
-            <b className="font-semibold text-ink">{count(stats.assets)}</b> pictures in {count(stats.files)} files
-            {stats.aliases > 0 && <> · {count(stats.aliases)} near-duplicates</>}
-            {stats.to_embed > 0 && <> · {stats.embedded >= stats.to_embed ? "all searchable" : `${count(stats.embedded)} searchable`}{stats.with_objects < stats.to_embed ? `, objects in ${count(stats.with_objects)}` : ""}{stats.described > 0 ? `, ${stats.described >= stats.to_describe ? "all" : count(stats.described)} described` : ""}</>} · index {bytes(stats.index_bytes)} · last scanned {when(folder.last_indexed_at)}
+            {rich("{n} pictures in {files} files", { n: <b className="font-semibold text-ink">{count(stats.assets)}</b>, files: count(stats.files) })}
+            {stats.aliases > 0 && <> · {t("{n} near-duplicates", { n: count(stats.aliases) })}</>}
+            {stats.to_embed > 0 && <> · {stats.embedded >= stats.to_embed ? t("all searchable") : t("{n} searchable", { n: count(stats.embedded) })}{stats.with_objects < stats.to_embed ? t(", objects in {n}", { n: count(stats.with_objects) }) : ""}{stats.described > 0 ? (stats.described >= stats.to_describe ? t(", all described") : t(", {n} described", { n: count(stats.described) })) : ""}</>} · {t("index {size}", { size: bytes(stats.index_bytes) })} · {t("last scanned {when}", { when: when(folder.last_indexed_at) })}
           </p>
         )
       )}
 
       {stats?.skipped.map((s) => (
         <p key={s.kind} className="mt-1 text-soft">
-          {count(s.count)} {skippedLabel[s.kind] ?? s.kind} {s.count === 1 ? "file was" : "files were"} not read.
-          {s.kind === "heic" && hardware?.heic_hint ? ` ${hardware.heic_hint}` : s.kind !== "heic" ? " This format is not supported yet." : ""}
+          {t(s.count === 1 ? "{n} {kind} file was not read." : "{n} {kind} files were not read.", { n: count(s.count), kind: t(skippedLabel[s.kind] ?? s.kind) })}
+          {s.kind === "heic" && hardware?.heic_hint ? ` ${said(hardware.heic_hint)}` : s.kind !== "heic" ? t(" This format is not supported yet.") : ""}
         </p>
       ))}
 
@@ -164,37 +164,41 @@ function FolderCard({ folder, hardware, selected, progress, versions, onChanged,
           </div>
           <p className="mt-1 text-soft">
             {p.state === "running" && p.stage !== "catalogue" && stageText(p)}
-            {p.state === "running" && p.stage === "catalogue" && (p.scanning ? `Looking for pictures… ${count(p.found)} found, ${count(p.done)} done` : `${count(p.done)} of ${count(p.found)}`)}
-            {p.state === "paused" && (p.scanning ? `Paused. ${count(p.found)} found so far, ${count(p.done)} done` : `Paused at ${count(p.done)} of ${count(p.found)}`)}
-            {p.state === "cancelled" && `Stopped at ${count(p.done)} of ${count(p.found)}. The next scan continues from here.`}
-            {p.state === "done" && `Scan finished: ${count(p.added)} new, ${count(p.linked)} moved or copied, ${count(p.unchanged)} unchanged${p.errors ? `, ${count(p.errors)} could not be read` : ""}.`}
-            {p.state === "failed" && <span className="selectable text-bad">The scan stopped: {p.message}</span>}
+            {p.state === "running" && p.stage === "catalogue" && (p.scanning ? t("Looking for pictures… {found} found, {done} done", { found: count(p.found), done: count(p.done) }) : t("{done} of {found}", { done: count(p.done), found: count(p.found) }))}
+            {p.state === "paused" && (p.scanning ? t("Paused. {found} found so far, {done} done", { found: count(p.found), done: count(p.done) }) : t("Paused at {done} of {found}", { done: count(p.done), found: count(p.found) }))}
+            {p.state === "cancelled" && t("Stopped at {done} of {found}. The next scan continues from here.", { done: count(p.done), found: count(p.found) })}
+            {p.state === "done" && t(p.errors ? "Scan finished: {added} new, {linked} moved or copied, {unchanged} unchanged, {errors} could not be read." : "Scan finished: {added} new, {linked} moved or copied, {unchanged} unchanged.", { added: count(p.added), linked: count(p.linked), unchanged: count(p.unchanged), errors: count(p.errors) })}
+            {p.state === "failed" && <span className="selectable text-bad">{t("The scan stopped: {message}", { message: said(p.message) })}</span>}
           </p>
         </div>
       )}
 
       {waiting && waiting.local && (
         <p className={`mt-2 ${waiting.ready ? "text-soft" : "text-warn"}`}>
-          {count(waiting.pending)} {waiting.pending === 1 ? "picture has" : "pictures have"} no description yet.{" "}
-          {waiting.ready ? "Scan now writes them, on this PC." : "The describing models are not downloaded yet: see Settings, Models."}
+          {t(waiting.pending === 1 ? "{n} picture has no description yet." : "{n} pictures have no description yet.", { n: count(waiting.pending) })}{" "}
+          {waiting.ready ? t("Scan now writes them, on this PC.") : t("The describing models are not downloaded yet: see Settings, Models.")}
         </p>
       )}
       {waiting && !waiting.local && (
         <div className="mt-3 rounded-md border border-line p-3">
           <p>
-            {count(waiting.pending)} {waiting.pending === 1 ? "picture is" : "pictures are"} waiting to be described by <b className="font-semibold">{waiting.engine}</b>. A small copy of each picture is sent to that API, once. Estimated cost{" "}
-            <b className="font-semibold">{usd(waiting.estimate_usd)}</b>
-            {over ? `, which is over the spending limit of ${usd(waiting.limit_usd)} set in Settings` : ""}.
+            {rich(waiting.pending === 1 ? "{n} picture is waiting to be described by {engine}. A small copy of each picture is sent to that API, once. Estimated cost {cost}" : "{n} pictures are waiting to be described by {engine}. A small copy of each picture is sent to that API, once. Estimated cost {cost}", {
+              n: count(waiting.pending),
+              engine: <b className="font-semibold">{waiting.engine}</b>,
+              cost: <b className="font-semibold">{usd(waiting.estimate_usd)}</b>,
+            })}
+            {over ? t(", which is over the spending limit of {limit} set in Settings", { limit: usd(waiting.limit_usd) }) : ""}
+            {t(".")}
           </p>
-          {waiting.retention && <p className="mt-1 text-soft">{waiting.retention}</p>}
-          {!waiting.ready && <p className="mt-1 text-warn">No key is saved for this API: see Settings, API keys.</p>}
+          {waiting.retention && <p className="mt-1 text-soft">{said(waiting.retention)}</p>}
+          {!waiting.ready && <p className="mt-1 text-warn">{t("No key is saved for this API: see Settings, API keys.")}</p>}
           <div className="mt-2 flex flex-wrap gap-2">
             <button className={`${button} ${waiting.ready ? "border-accent text-accent" : ""}`} disabled={!waiting.ready} onClick={() => act(commands.confirmSending(folder.id, true).then(() => onScan(folder.id, over)))}>
-              {waiting.confirmed ? (over ? "Describe, over the limit" : "Describe now") : over ? "Send and describe, over the limit" : "Send and describe"}
+              {t(waiting.confirmed ? (over ? "Describe, over the limit" : "Describe now") : over ? "Send and describe, over the limit" : "Send and describe")}
             </button>
             {waiting.confirmed && (
               <button className={button} onClick={() => act(commands.confirmSending(folder.id, false).then(() => setTick((t) => t + 1)))}>
-                Do not send this folder
+                {t("Do not send this folder")}
               </button>
             )}
           </div>
@@ -205,33 +209,33 @@ function FolderCard({ folder, hardware, selected, progress, versions, onChanged,
         {busy ? (
           <>
             <button className={button} onClick={() => commands.pauseIndexing(folder.id, p?.state !== "paused")}>
-              {p?.state === "paused" ? "Resume" : "Pause"}
+              {t(p?.state === "paused" ? "Resume" : "Pause")}
             </button>
             <button className={button} onClick={() => commands.cancelIndexing(folder.id)}>
-              Stop
+              {t("Stop")}
             </button>
           </>
         ) : (
           <button className={button} disabled={folder.missing} onClick={() => onScan(folder.id)}>
-            Scan now
+            {t("Scan now")}
           </button>
         )}
         <button className={button} disabled={busy} onClick={relocate}>
-          Relocate…
+          {t("Relocate…")}
         </button>
         {stats && stats.errors > 0 && (
           <button className={button} onClick={() => (errors ? setErrors(null) : commands.folderErrors(folder.id).then(setErrors))}>
-            {errors ? "Hide" : "Show"} {count(stats.errors)} unreadable {stats.errors === 1 ? "file" : "files"}
+            {t(errors ? (stats.errors === 1 ? "Hide {n} unreadable file" : "Hide {n} unreadable files") : stats.errors === 1 ? "Show {n} unreadable file" : "Show {n} unreadable files", { n: count(stats.errors) })}
           </button>
         )}
         {plan?.enabled && stats && stats.described > 0 && !busy && !again && (
           <button className={button} onClick={() => setAgain(true)}>
-            Describe again…
+            {t("Describe again…")}
           </button>
         )}
         {again && (
           <span className="flex items-center gap-2">
-            Forget this folder's descriptions and write them again with {plan?.engine}?
+            {t("Forget this folder's descriptions and write them again with {engine}?", { engine: plan?.engine })}
             <button
               className={button}
               onClick={() => {
@@ -244,17 +248,17 @@ function FolderCard({ folder, hardware, selected, progress, versions, onChanged,
                 );
               }}
             >
-              Describe again
+              {t("Describe again")}
             </button>
             <button className={button} onClick={() => setAgain(false)}>
-              Keep
+              {t("Keep")}
             </button>
           </span>
         )}
         <div className="flex-1" />
         {confirming ? (
           <span className="flex items-center gap-2">
-            Delete this folder's index? The pictures are not touched.
+            {t("Delete this folder's index? The pictures are not touched.")}
             <button
               className={`${button} border-bad text-bad`}
               disabled={removing}
@@ -263,15 +267,15 @@ function FolderCard({ folder, hardware, selected, progress, versions, onChanged,
                 act(commands.removeFolder(folder.id)).finally(() => setRemoving(false));
               }}
             >
-              {removing ? "Removing…" : "Remove"}
+              {t(removing ? "Removing…" : "Remove")}
             </button>
             <button className={button} onClick={() => setConfirming(false)}>
-              Keep
+              {t("Keep")}
             </button>
           </span>
         ) : (
           <button className={button} disabled={busy} onClick={() => setConfirming(true)}>
-            Remove…
+            {t("Remove…")}
           </button>
         )}
       </div>
@@ -280,7 +284,7 @@ function FolderCard({ folder, hardware, selected, progress, versions, onChanged,
         <ul className="selectable mt-3 max-h-48 overflow-y-auto rounded border border-line p-2 text-soft">
           {errors.map((e) => (
             <li key={e.rel_path} className="py-0.5">
-              <span className="text-ink">{e.rel_path}</span>: {e.message}
+              <span className="text-ink">{e.rel_path}</span>: {said(e.message)}
             </li>
           ))}
         </ul>

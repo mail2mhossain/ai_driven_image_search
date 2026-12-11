@@ -2,6 +2,8 @@
 
 Smriti (স্মৃতি) finds pictures by what they show. A search is a few words, in English or in Bengali, or another picture. The models that do the work run on this PC, so pictures and searches stay on it.
 
+The app opens in Bengali. **বাংলা | English**, at the top right of the window, switches the screens and this manual to English and back; the choice is remembered.
+
 This manual is also inside the app: press **F1** on any screen, or choose **Help** at the top.
 
 ## Quick start

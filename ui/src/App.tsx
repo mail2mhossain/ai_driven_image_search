@@ -4,8 +4,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { commands, type Folder_Serialize as Folder, type Progress_Serialize as Progress, type Settings_Serialize as Settings } from "./bindings";
 import Folders from "./Folders";
 import { active, stagePercent } from "./format";
+import { digits } from "./i18n";
 import Gallery from "./Gallery";
 import Help from "./Help";
+import { setLanguage, t, useLanguage, said } from "./i18n";
 import icon from "./icon.png";
 import { useModels } from "./Models";
 import Search from "./Search";
@@ -16,6 +18,7 @@ type Screen = "search" | "gallery" | "folders" | "settings" | "help";
 const HELP_FOR: Record<Screen, string> = { search: "searching-by-text", gallery: "gallery", folders: "folders", settings: "settings", help: "" };
 
 export default function App() {
+  const lang = useLanguage();
   const [screen, setScreen] = useState<Screen>("search");
   const [eventToOpen, setEventToOpen] = useState<string | null>(null); // an event chosen in the Gallery
   const [folders, setFolders] = useState<Folder[] | null>(null);
@@ -178,28 +181,29 @@ export default function App() {
           </span>
         </div>
         <nav className="flex gap-1">
-          {tab("search", "Search")}
-          {tab("gallery", "Gallery")}
-          {tab("folders", "Folders")}
-          {tab("settings", "Settings")}
-          <span title="F1 opens the help on any screen">{tab("help", "Help")}</span>
+          {tab("search", t("Search"))}
+          {tab("gallery", t("Gallery"))}
+          {tab("folders", t("Folders"))}
+          {tab("settings", t("Settings"))}
+          <span title={t("F1 opens the help on any screen")}>{tab("help", t("Help"))}</span>
         </nav>
         <div className="flex-1" />
         {running.length > 0 && (
-          <button onClick={() => setScreen("folders")} title="Open the Folders screen" className="flex items-center gap-2 text-soft hover:text-ink">
+          <button onClick={() => setScreen("folders")} title={t("Open the Folders screen")} className="flex items-center gap-2 text-soft hover:text-ink">
             <span>
-              {running.every((p) => p.stage === "space") ? "Building a space in" : running.every((p) => p.scanning) ? "Checking" : "Indexing"}{" "}
-              {running.map((p) => folders.find((f) => f.id === p.folder_id)?.display_name).join(", ")}
-              {toCheck.current.length > 0 ? `, ${toCheck.current.length} more to check` : ""}
+              {t(running.every((p) => p.stage === "space") ? "Building a space in {folders}" : running.every((p) => p.scanning) ? "Checking {folders}" : "Indexing {folders}", {
+                folders: running.map((p) => folders.find((f) => f.id === p.folder_id)?.display_name).join(", "),
+              })}
+              {toCheck.current.length > 0 ? t(", {n} more to check", { n: toCheck.current.length }) : ""}
             </span>
             {(() => {
               const { percent, known } = stagePercent(running[0]);
               return (
                 <span className="flex items-center gap-2">
-                  <span className="block h-1.5 w-32 overflow-hidden rounded bg-ink/10" role="progressbar" aria-label="Scan progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={known ? Math.round(percent) : undefined}>
+                  <span className="block h-1.5 w-32 overflow-hidden rounded bg-ink/10" role="progressbar" aria-label={t("Scan progress")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={known ? Math.round(percent) : undefined}>
                     <span className={`block h-full bg-accent ${known ? "" : "animate-pulse opacity-50"}`} style={{ width: `${known ? percent : 100}%` }} />
                   </span>
-                  <span className="w-9 text-right tabular-nums">{known ? `${Math.round(percent)}%` : ""}</span>
+                  <span className="w-9 text-right tabular-nums">{known ? `${digits(Math.round(percent))}%` : ""}</span>
                 </span>
               );
             })()}
@@ -207,7 +211,7 @@ export default function App() {
         )}
         {folders.length > 0 && screen === "gallery" && (
           <label className="flex items-center gap-2 text-soft">
-            Folder
+            {t("Folder")}
             <select
               value={selected?.id ?? ""}
               onChange={(e) => select(e.target.value)}
@@ -216,19 +220,27 @@ export default function App() {
               {folders.map((f) => (
                 <option key={f.id} value={f.id}>
                   {f.display_name}
-                  {f.missing ? " (not found)" : ""}
+                  {f.missing ? t(" (not found)") : ""}
                 </option>
               ))}
             </select>
           </label>
         )}
+        {/* Always in sight, each language in its own script, so nobody is left with a screen they cannot read. */}
+        <div role="group" aria-label={t("Language")} className="flex gap-0.5 rounded-lg border border-line p-0.5">
+          {(["bn", "en"] as const).map((l) => (
+            <button key={l} lang={l} onClick={() => setLanguage(l)} aria-pressed={lang === l} className={`rounded-md px-2.5 py-1 ${lang === l ? "bg-accent font-semibold text-accent-ink" : "text-soft hover:bg-ink/5"}`}>
+              {l === "bn" ? "বাংলা" : "English"}
+            </button>
+          ))}
+        </div>
       </header>
 
       {problem && (
         <div role="alert" className="selectable flex items-start gap-3 border-b border-line bg-bad/10 px-4 py-2 text-bad">
-          <span className="flex-1">{problem}</span>
+          <span className="flex-1">{said(problem)}</span>
           <button onClick={() => setProblem(null)} className="font-semibold">
-            Dismiss
+            {t("Dismiss")}
           </button>
         </div>
       )}
@@ -282,7 +294,7 @@ export default function App() {
         Powered by{" "}
         <button
           onClick={() => commands.openKorpustech().catch((e) => setProblem(String(e)))}
-          title="Open korpustech.com in the browser"
+          title={t("Open korpustech.com in the browser")}
           className="font-semibold text-accent hover:underline"
         >
           KorpusTech
@@ -295,9 +307,9 @@ export default function App() {
 function Empty({ onGo }: { onGo: () => void }) {
   return (
     <div className="flex h-full flex-col items-center justify-center gap-3 text-soft">
-      <p>No folder is added yet.</p>
+      <p>{t("No folder is added yet.")}</p>
       <button onClick={onGo} className="rounded-md bg-accent px-4 py-2 font-semibold text-accent-ink">
-        Add a folder
+        {t("Add a folder")}
       </button>
     </div>
   );

@@ -12,6 +12,7 @@ import {
 } from "./bindings";
 import { EnginesSection, KeysSection, SpendingSection } from "./Engines";
 import { bytes } from "./format";
+import { digits, rich, said, t } from "./i18n";
 import { SpacesSection } from "./Spaces";
 import { ModelDownload, type ModelsState } from "./Models";
 
@@ -97,11 +98,11 @@ export default function SettingsScreen({
     try {
       await onChange({ ...settings, models_folder: folder });
     } catch (e) {
-      setFolderProblem(String(e));
+      setFolderProblem(said(String(e)));
     }
   };
   const chooseModelsFolder = async () => {
-    const path = await open({ directory: true, multiple: false, title: "Choose the folder that holds the models", defaultPath: modelsFolder?.[0] });
+    const path = await open({ directory: true, multiple: false, title: t("Choose the folder that holds the models"), defaultPath: modelsFolder?.[0] });
     if (path) moveModels(path);
   };
   // Bumped when a key is saved, deleted or tested: the pickers and the ledger are read again.
@@ -116,27 +117,27 @@ export default function SettingsScreen({
     setModelWork({ busy });
     work()
       .then((note) => setModelWork({ note }))
-      .catch((e) => setModelWork({ note: String(e), bad: true }))
+      .catch((e) => setModelWork({ note: said(String(e)), bad: true }))
       .finally(() => models.refresh());
   };
   const verify = () =>
-    modelAction("Checking the files…", () =>
+    modelAction(t("Checking the files…"), () =>
       commands
         .verifyModels()
         .then((bad) =>
           bad.length
-            ? `Damaged and deleted: ${bad.join(", ")}. Download again to replace ${bad.length === 1 ? "it" : "them"}.`
-            : "Every installed file is intact.",
+            ? t(bad.length === 1 ? "Damaged and deleted: {files}. Download again to replace it." : "Damaged and deleted: {files}. Download again to replace them.", { files: bad.join(", ") })
+            : t("Every installed file is intact."),
         ),
     );
   const remove = () => {
     if (
       window.confirm(
-        "Delete the downloaded model files of this profile? Indexes are kept. Search stops working until the files are downloaded again.",
+        t("Delete the downloaded model files of this profile? Indexes are kept. Search stops working until the files are downloaded again."),
       )
     )
-      modelAction("Deleting…", () =>
-        commands.deleteModels().then(() => "The model files were deleted."),
+      modelAction(t("Deleting…"), () =>
+        commands.deleteModels().then(() => t("The model files were deleted.")),
       );
   };
   useEffect(() => {
@@ -179,7 +180,7 @@ export default function SettingsScreen({
           {label}
           {m?.proposed === value && (
             <span className="ml-2 font-normal text-soft">
-              suggested for this PC
+              {t("suggested for this PC")}
             </span>
           )}
         </span>
@@ -194,29 +195,29 @@ export default function SettingsScreen({
     note: string | null;
   }) =>
     x.state === "ready"
-      ? `ready on the ${x.device === "gpu" ? "graphics card" : "processor"}${x.self_test ? ", check passed" : ""}${x.note ? ` (${x.note})` : ""}`
+      ? `${t(x.device === "gpu" ? "ready on the graphics card" : "ready on the processor")}${x.self_test ? t(", check passed") : ""}${x.note ? ` (${said(x.note)})` : ""}`
       : x.state === "failed"
-        ? `failed: ${x.note ?? ""}`
+        ? t("failed: {message}", { message: said(x.note) })
         : x.state === "loading"
-          ? "loading…"
-          : "downloaded";
+          ? t("loading…")
+          : t("downloaded");
 
   const card = hardware?.cards[0];
   const autoDetail = !hardware
-    ? "Checking this PC…"
+    ? t("Checking this PC…")
     : hardware.auto_uses_gpu
-      ? `Uses the graphics card on this PC (${card?.name}).`
+      ? t("Uses the graphics card on this PC ({card}).", { card: card?.name })
       : hardware.cards.length === 0
-        ? "No graphics card was found, so the processor is used."
-        : `The graphics card cannot be used here, so the processor is used.`;
+        ? t("No graphics card was found, so the processor is used.")
+        : t("The graphics card cannot be used here, so the processor is used.");
 
   return (
     <div className="flex h-full">
       <nav
-        aria-label="Settings"
+        aria-label={t("Settings")}
         className="flex w-52 shrink-0 flex-col gap-1 overflow-y-auto border-r border-line p-4"
       >
-        <h1 className="mb-2 px-3 text-xl font-semibold">Settings</h1>
+        <h1 className="mb-2 px-3 text-xl font-semibold">{t("Settings")}</h1>
         {TABS.map(([name, label]) => (
           <button
             key={name}
@@ -224,7 +225,7 @@ export default function SettingsScreen({
             aria-current={tab === name ? "page" : undefined}
             className={`rounded-md border-l-4 px-3 py-2 text-left ${tab === name ? "border-accent bg-accent/10 font-semibold" : "border-transparent text-soft hover:bg-ink/5"}`}
           >
-            {label}
+            {t(label)}
           </button>
         ))}
       </nav>
@@ -235,9 +236,9 @@ export default function SettingsScreen({
               <label className="flex cursor-pointer items-start gap-3">
                 <input type="checkbox" className="mt-1 accent-accent" checked={settings.describe} onChange={(e) => onChange({ ...settings, describe: e.target.checked })} />
                 <span>
-                  <span className="font-semibold">Describe pictures and read the text in them</span>
+                  <span className="font-semibold">{t("Describe pictures and read the text in them")}</span>
                   <span className="block text-soft">
-                    After a folder is made searchable, each picture gets a short description and the words printed in it are read, so search can find them. This is the slowest part of indexing. Off: scans skip it; what is already written is kept.
+                    {t("After a folder is made searchable, each picture gets a short description and the words printed in it are read, so search can find them. This is the slowest part of indexing. Off: scans skip it; what is already written is kept.")}
                   </span>
                 </span>
               </label>
@@ -263,24 +264,20 @@ export default function SettingsScreen({
           )}
           {tab === "models" && (
             <section className="rounded-lg border border-line bg-panel p-4">
-              <h2 className="text-base font-semibold">Models on this PC</h2>
+              <h2 className="text-base font-semibold">{t("Models on this PC")}</h2>
               <p className="mb-3 text-soft">
-                Downloaded once, then used with no internet. A folder is indexed
-                with one profile. After a change of profile, the next scan of a
-                folder prepares its pictures for search by text again; the
-                objects found, the descriptions and what search by image uses
-                are kept.
+                {t("Downloaded once, then used with no internet. A folder is indexed with one profile. After a change of profile, the next scan of a folder prepares its pictures for search by text again; the objects found, the descriptions and what search by image uses are kept.")}
               </p>
               <div className="flex flex-col gap-2">
                 {profile(
                   "standard",
-                  "Standard",
-                  "The better one, most of all for Bengali. Needs a graphics card with 3 GB or more and 12 GB of memory.",
+                  t("Standard"),
+                  t("The better one, most of all for Bengali. Needs a graphics card with 3 GB or more and 12 GB of memory."),
                 )}
                 {profile(
                   "light",
-                  "Light",
-                  "Smaller downloads and usable without a graphics card. Bengali queries are weaker.",
+                  t("Light"),
+                  t("Smaller downloads and usable without a graphics card. Bengali queries are weaker."),
                 )}
               </div>
               {m && (
@@ -294,24 +291,24 @@ export default function SettingsScreen({
                         className="flex items-center gap-4 rounded-md border border-line p-3"
                       >
                         <div className="min-w-0 flex-1">
-                          <div className="font-semibold">{f.label}</div>
+                          <div className="font-semibold">{said(f.label)}</div>
                           <div className="text-soft">
                             {bytes(f.bytes)} ·{" "}
-                            {
+                            {t(
                               MODEL_NOTES.find(([key]) =>
                                 f.label.includes(key),
-                              )?.[1]
-                            }
+                              )?.[1] ?? "",
+                            )}
                           </div>
                         </div>
                         <div
                           className={`max-w-64 text-right ${failed ? "text-bad" : f.installed ? "text-accent" : "text-soft"}`}
                         >
                           {!f.installed
-                            ? "not downloaded"
+                            ? t("not downloaded")
                             : model
                               ? modelState(model)
-                              : "downloaded"}
+                              : t("downloaded")}
                         </div>
                       </div>
                     );
@@ -319,26 +316,26 @@ export default function SettingsScreen({
                 </div>
               )}
               <div className="mt-4 rounded-md border border-line p-3">
-                <div className="font-semibold">Models folder</div>
+                <div className="font-semibold">{t("Models folder")}</div>
                 <div className="selectable mt-1 break-all">{modelsFolder?.[0] ?? ""}</div>
                 <p className="mt-1 text-soft">
                   {modelsFolder?.[1] === "environment"
-                    ? "Set by the SMRITI_MODELS_DIR variable of Windows, so it cannot be changed here."
-                    : "Where the model files are kept and downloaded to. Choose another folder to use models that are already on this PC, or to keep them on another drive. Files are not moved: what the chosen folder lacks is offered for download."}
+                    ? t("Set by the SMRITI_MODELS_DIR variable of Windows, so it cannot be changed here.")
+                    : t("Where the model files are kept and downloaded to. Choose another folder to use models that are already on this PC, or to keep them on another drive. Files are not moved: what the chosen folder lacks is offered for download.")}
                 </p>
                 {modelsFolder?.[1] !== "environment" && (
                   <div className="mt-2 flex items-center gap-2">
                     <button onClick={chooseModelsFolder} className="rounded-md border border-line px-3 py-1.5 hover:bg-ink/5">
-                      Change…
+                      {t("Change…")}
                     </button>
                     {modelsFolder?.[1] === "chosen" && (
                       <button onClick={() => moveModels(null)} title={modelsFolder[2]} className="rounded-md border border-line px-3 py-1.5 hover:bg-ink/5">
-                        Use the default folder
+                        {t("Use the default folder")}
                       </button>
                     )}
                   </div>
                 )}
-                {modelsFolder?.[1] === "chosen" && <p className="selectable mt-2 break-all text-soft">The default folder is {modelsFolder[2]}, where Smriti keeps its models when no folder is chosen.</p>}
+                {modelsFolder?.[1] === "chosen" && <p className="selectable mt-2 break-all text-soft">{t("The default folder is {folder}, where Smriti keeps its models when no folder is chosen.", { folder: modelsFolder[2] })}</p>}
                 {folderProblem && (
                   <p role="alert" className="selectable mt-2 text-bad">
                     {folderProblem}
@@ -354,14 +351,14 @@ export default function SettingsScreen({
                   disabled={!installedAny || !!modelWork.busy}
                   className="rounded-md border border-line px-3 py-1.5 hover:bg-ink/5 disabled:opacity-40"
                 >
-                  Verify files
+                  {t("Verify files")}
                 </button>
                 <button
                   onClick={remove}
                   disabled={!installedAny || !!modelWork.busy}
                   className="rounded-md border border-line px-3 py-1.5 hover:bg-ink/5 disabled:opacity-40"
                 >
-                  Delete files
+                  {t("Delete files")}
                 </button>
                 <span
                   className={`selectable ${modelWork.bad ? "text-bad" : "text-soft"}`}
@@ -370,7 +367,7 @@ export default function SettingsScreen({
                 </span>
               </div>
               <label className="mt-4 flex items-center gap-3">
-                <span className="font-semibold">Objects kept per picture</span>
+                <span className="font-semibold">{t("Objects kept per picture")}</span>
                 <input
                   type="number"
                   min={1}
@@ -388,65 +385,63 @@ export default function SettingsScreen({
                   className="w-20 rounded-md border border-line bg-panel px-2 py-1"
                 />
                 <span className="text-soft">
-                  More finds smaller things and makes the index larger. Applies
-                  to pictures indexed from now on.
+                  {t("More finds smaller things and makes the index larger. Applies to pictures indexed from now on.")}
                 </span>
               </label>
             </section>
           )}
           {tab === "processor" && (
             <section className="rounded-lg border border-line bg-panel p-4">
-              <h2 className="text-base font-semibold">Processor</h2>
+              <h2 className="text-base font-semibold">{t("Processor")}</h2>
               <p className="mb-3 text-soft">
-                Where the models run. With Auto, a model that fails its check on
-                the graphics card runs on the processor instead.
+                {t("Where the models run. With Auto, a model that fails its check on the graphics card runs on the processor instead.")}
               </p>
-              <h3 className="mb-2 font-semibold">Graphics use</h3>
+              <h3 className="mb-2 font-semibold">{t("Graphics use")}</h3>
               <div className="flex flex-col gap-2">
-                {option("auto", "Auto", autoDetail)}
+                {option("auto", t("Auto"), autoDetail)}
                 {option(
                   "off",
-                  "Off",
-                  "Everything runs on the processor. Slower, and works on every PC.",
+                  t("Off"),
+                  t("Everything runs on the processor. Slower, and works on every PC."),
                 )}
               </div>
               {hardware && (
                 <dl className="selectable mt-4 grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 text-soft">
-                  <dt>Graphics card</dt>
+                  <dt>{t("Graphics card")}</dt>
                   <dd className="text-ink">
                     {hardware.cards.length
                       ? hardware.cards
                           .map(
                             (c) =>
-                              `${c.name} (${(c.dedicated_mb / 1024).toFixed(1)} GB)`,
+                              `${c.name} (${digits((c.dedicated_mb / 1024).toFixed(1))} GB)`,
                           )
                           .join(", ")
-                      : "none found"}
+                      : t("none found")}
                   </dd>
                   <dt>{hardware.gpu_provider_name}</dt>
                   <dd className="text-ink">
                     {hardware.gpu_provider == null
-                      ? "not checked"
+                      ? t("not checked")
                       : hardware.gpu_provider
-                        ? "available"
-                        : "not available"}
+                        ? t("available")
+                        : t("not available")}
                   </dd>
-                  <dt>Processor threads</dt>
-                  <dd className="text-ink">{hardware.cpu_threads}</dd>
-                  <dt>Memory</dt>
+                  <dt>{t("Processor threads")}</dt>
+                  <dd className="text-ink">{digits(hardware.cpu_threads)}</dd>
+                  <dt>{t("Memory")}</dt>
                   <dd className="text-ink">
                     {hardware.memory_mb
-                      ? `${(hardware.memory_mb / 1024).toFixed(1)} GB`
-                      : "not known"}
+                      ? `${digits((hardware.memory_mb / 1024).toFixed(1))} GB`
+                      : t("not known")}
                   </dd>
                 </dl>
               )}
               {hardware?.note && (
-                <p className="selectable mt-3 text-warn">{hardware.note}</p>
+                <p className="selectable mt-3 text-warn">{said(hardware.note)}</p>
               )}
               <label className="mt-4 flex items-center gap-3">
                 <span className="font-semibold">
-                  Processor threads per model
+                  {t("Processor threads per model")}
                 </span>
                 <select
                   className="rounded-md border border-line bg-panel px-2 py-1"
@@ -459,27 +454,26 @@ export default function SettingsScreen({
                   }
                 >
                   <option value={0}>
-                    All ({hardware?.cpu_threads ?? "…"})
+                    {t("All ({n})", { n: hardware?.cpu_threads ?? "…" })}
                   </option>
                   {Array.from(
                     { length: hardware?.cpu_threads ?? 0 },
                     (_, i) => i + 1,
                   ).map((n) => (
                     <option key={n} value={n}>
-                      {n}
+                      {digits(n)}
                     </option>
                   ))}
                 </select>
                 <span className="text-soft">
-                  Fewer leaves the PC freer for other work while a folder is
-                  indexed. Applies to models loaded from now on.
+                  {t("Fewer leaves the PC freer for other work while a folder is indexed. Applies to models loaded from now on.")}
                 </span>
               </label>
             </section>
           )}
           {tab === "privacy" && (
             <section className="rounded-lg border border-line bg-panel p-4">
-              <h2 className="text-base font-semibold">Privacy</h2>
+              <h2 className="text-base font-semibold">{t("Privacy")}</h2>
               <label className="mt-2 flex cursor-pointer items-start gap-3">
                 <input
                   type="checkbox"
@@ -491,12 +485,10 @@ export default function SettingsScreen({
                 />
                 <span>
                   <span className="font-semibold">
-                    Keep where a picture was taken
+                    {t("Keep where a picture was taken")}
                   </span>
                   <span className="block text-soft">
-                    The coordinates from the picture file are kept in the index
-                    on this PC. Off: only the name of the place is kept. Applies
-                    to pictures indexed from now on.
+                    {t("The coordinates from the picture file are kept in the index on this PC. Off: only the name of the place is kept. Applies to pictures indexed from now on.")}
                   </span>
                 </span>
               </label>
@@ -504,29 +496,24 @@ export default function SettingsScreen({
           )}
           {tab === "about" && (
             <section className="rounded-lg border border-line bg-panel p-4">
-              <h2 className="text-base font-semibold">About</h2>
+              <h2 className="text-base font-semibold">{t("About")}</h2>
               <p className="mt-2 text-lg">
                 স্মৃতি <span className="font-semibold">Smriti</span>{" "}
                 <span className="text-soft">
-                  {version && `version ${version}`}
+                  {version && t("version {version}", { version: digits(version) })}
                 </span>
               </p>
               <p className="mt-2 text-soft">
-                Searches the pictures in a folder by what they show, in English
-                or Bengali, and by another picture. The models run on this PC;
-                pictures and queries stay on it unless an API is chosen under
-                Engines.
+                {t("Searches the pictures in a folder by what they show, in English or Bengali, and by another picture. The models run on this PC; pictures and queries stay on it unless an API is chosen under Engines.")}
               </p>
               <p className="mt-3">
-                Free software by{" "}
-                <button
-                  onClick={() => commands.openKorpustech()}
-                  className="font-semibold text-accent hover:underline"
-                >
-                  KorpusTech
-                </button>
-                . Free of charge; not open source. It is downloaded only from
-                korpustech.com.
+                {rich("Free software by {maker}. Free of charge; not open source. It is downloaded only from korpustech.com.", {
+                  maker: (
+                    <button onClick={() => commands.openKorpustech()} className="font-semibold text-accent hover:underline">
+                      KorpusTech
+                    </button>
+                  ),
+                })}
               </p>
               <div className="mt-4 flex flex-wrap gap-2">
                 <button
@@ -534,7 +521,7 @@ export default function SettingsScreen({
                   aria-expanded={shown === "terms"}
                   className="rounded-md border border-line px-3 py-1.5 hover:bg-ink/5"
                 >
-                  Terms of use
+                  {t("Terms of use")}
                 </button>
                 <button
                   onClick={() =>
@@ -543,14 +530,14 @@ export default function SettingsScreen({
                   aria-expanded={shown === "components"}
                   className="rounded-md border border-line px-3 py-1.5 hover:bg-ink/5"
                 >
-                  Components and licences
+                  {t("Components and licences")}
                 </button>
                 <button
                   onClick={() => commands.openLogFolder()}
                   className="rounded-md border border-line px-3 py-1.5 hover:bg-ink/5"
-                  title="The log says what the app did and what went wrong. It holds no pictures and no API keys."
+                  title={t("The log says what the app did and what went wrong. It holds no pictures and no API keys.")}
                 >
-                  Open the log folder
+                  {t("Open the log folder")}
                 </button>
               </div>
               {shown && texts && (
@@ -559,10 +546,7 @@ export default function SettingsScreen({
                 </pre>
               )}
               <p className="mt-4 text-soft">
-                Place names come from GeoNames (geonames.org), under CC BY 4.0.
-                The log folder holds a plain text file that says what the app
-                did and what went wrong, with no pictures and no API keys in
-                it; it helps when reporting a problem.
+                {t("Place names come from GeoNames (geonames.org), under CC BY 4.0. The log folder holds a plain text file that says what the app did and what went wrong, with no pictures and no API keys in it; it helps when reporting a problem.")}
               </p>
             </section>
           )}

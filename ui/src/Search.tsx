@@ -13,6 +13,7 @@ import {
   type SearchResponse_Serialize as Response,
 } from "./bindings";
 import { count, day } from "./format";
+import { digits, said, t } from "./i18n";
 import { ModelDownload, type ModelsState } from "./Models";
 
 type Mode = "text" | "image";
@@ -60,7 +61,11 @@ export default function Search({ folders, models, visible, versions, openEvent, 
   const ids = (scope ?? available.map((f) => f.id)).filter((id) => available.some((f) => f.id === id));
   const idsKey = ids.join(",");
   // Results are read again when a scan adds pictures to a searched folder.
-  const versionKey = ids.map((id) => versions[id] ?? 0).join(",");
+  const indexKey = ids.map((id) => versions[id] ?? 0).join(",");
+  // A scan changes the index every few seconds. A search that takes longer than that (the
+  // first one loads its model) must not be thrown away and started again each time, or it
+  // never ends while the scan runs: the change is taken up when the search in flight is done.
+  const [versionKey, setVersionKey] = useState(indexKey);
 
   const run = useCallback(async (which: Mode, job: () => Promise<Response>) => {
     const ticket = ++latest.current;
@@ -70,11 +75,15 @@ export default function Search({ folders, models, visible, versions, openEvent, 
       const r = await job();
       if (ticket === latest.current) setResults((old) => ({ ...old, [which]: r }));
     } catch (e) {
-      if (ticket === latest.current) setProblem(String(e));
+      if (ticket === latest.current) setProblem(said(String(e)));
     } finally {
       if (ticket === latest.current) setBusy(false);
     }
   }, []);
+
+  useEffect(() => {
+    if (!busy) setVersionKey(indexKey);
+  }, [busy, indexKey]);
 
   const filtersKey = JSON.stringify(filters);
   const filtered = Object.values(filters).some((v) => v != null);
@@ -155,7 +164,7 @@ export default function Search({ folders, models, visible, versions, openEvent, 
     setPicture(null);
     setProblem(null);
     const query: ImageQuery = { ...next, scene_weight: 0.5 };
-    commands.openQueryPicture(query).then(setPicture).catch((e) => setProblem(String(e)));
+    commands.openQueryPicture(query).then(setPicture).catch((e) => setProblem(said(String(e))));
   }, []);
 
   // The picture, its region, the slider, the scope or the index changed: search again.
@@ -174,7 +183,7 @@ export default function Search({ folders, models, visible, versions, openEvent, 
       if (e.payload.type !== "drop") return;
       const path = e.payload.paths.find((p) => EXTENSIONS.includes(p.slice(p.lastIndexOf(".") + 1).toLowerCase()));
       if (path) choose({ path });
-      else setProblem("That file is not a JPEG, PNG, BMP, WebP or HEIC picture.");
+      else setProblem(t("That file is not a JPEG, PNG, BMP, WebP or HEIC picture."));
     });
     return () => {
       off.then((f) => f());
@@ -182,7 +191,7 @@ export default function Search({ folders, models, visible, versions, openEvent, 
   }, [visible, choose]);
 
   const pick = async () => {
-    const path = await open({ multiple: false, title: "Choose a picture to search with", filters: [{ name: "Pictures", extensions: EXTENSIONS }] });
+    const path = await open({ multiple: false, title: t("Choose a picture to search with"), filters: [{ name: t("Pictures"), extensions: EXTENSIONS }] });
     if (path) choose({ path });
   };
 
@@ -201,8 +210,8 @@ export default function Search({ folders, models, visible, versions, openEvent, 
     <div className={`h-full flex-col ${visible ? "flex" : "hidden"}`}>
       <div className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-2">
         <div className="flex gap-1 rounded-lg border border-line p-0.5">
-          {modeButton("text", "By text")}
-          {modeButton("image", "By image")}
+          {modeButton("text", t("By text"))}
+          {modeButton("image", t("By image"))}
         </div>
         {mode === "text" ? (
           <form
@@ -215,20 +224,20 @@ export default function Search({ folders, models, visible, versions, openEvent, 
             <input
               value={text}
               onChange={(e) => setText(e.target.value)}
-              placeholder="Describe the picture, in English or বাংলা"
+              placeholder={t("Describe the picture, in English or বাংলা")}
               autoFocus
               className="selectable min-w-0 flex-1 rounded-md border border-line bg-panel px-3 py-1.5 text-base outline-accent focus:outline-2"
             />
             <button disabled={!ready || !ids.length} className="rounded-md bg-accent px-4 py-1.5 font-semibold text-accent-ink disabled:opacity-40">
-              Search
+              {t("Search")}
             </button>
           </form>
         ) : (
           <div className="flex flex-1 items-center gap-3">
             <button onClick={pick} disabled={!ready} className="rounded-md bg-accent px-4 py-1.5 font-semibold text-accent-ink disabled:opacity-40">
-              Choose a picture…
+              {t("Choose a picture…")}
             </button>
-            <span className="text-soft">or drop one on the window, or use "Find similar" on any result</span>
+            <span className="text-soft">{t('or drop one on the window, or use "Find similar" on any result')}</span>
           </div>
         )}
         <Scope folders={available} ids={ids} onChange={setScope} />
@@ -248,14 +257,14 @@ export default function Search({ folders, models, visible, versions, openEvent, 
         )}
         <div className="min-h-0 flex-1 overflow-y-auto">
           {!ready && <div className="px-4">{models.models ? <ModelDownload state={models} /> : null}</div>}
-          {ready && available.length === 0 && <p className="p-8 text-center text-soft">Add a folder of pictures on the Folders screen to search it.</p>}
+          {ready && available.length === 0 && <p className="p-8 text-center text-soft">{t("Add a folder of pictures on the Folders screen to search it.")}</p>}
           {ready && response && <Notes response={response} folders={folders} mode={mode} busy={busy} onRemove={removeFilter} reordered={reordered} onEvent={showEvent} limit={limit} onLimit={chooseLimit} />}
           {ready && !response && !busy && available.length > 0 && (
             <p className="p-8 text-center text-soft">
-              {mode === "text" ? "Type what the picture shows: a place, a thing, a moment. Bengali and English both work." : "Choose a picture to find the same object, the same place or the same kind of scene."}
+              {t(mode === "text" ? "Type what the picture shows: a place, a thing, a moment. Bengali and English both work." : "Choose a picture to find the same object, the same place or the same kind of scene.")}
             </p>
           )}
-          {ready && !response && busy && <p className="p-8 text-center text-soft">Searching… the first search after starting the app waits for the model to load.</p>}
+          {ready && !response && busy && <p className="p-8 text-center text-soft">{t("Searching… the first search after starting the app waits for the model to load.")}</p>}
           {ready && response && (
             <div className="grid gap-3 p-4" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${TILE}px, 1fr))` }}>
               {hits.map((h) => (
@@ -263,7 +272,7 @@ export default function Search({ folders, models, visible, versions, openEvent, 
               ))}
             </div>
           )}
-          {ready && response && response.hits.length === 0 && !response.coverage.every((c) => c.excluded) && <p className="p-8 text-center text-soft">Nothing was found.</p>}
+          {ready && response && response.hits.length === 0 && !response.coverage.every((c) => c.excluded) && <p className="p-8 text-center text-soft">{t("Nothing was found.")}</p>}
         </div>
         {opened && <Detail hit={opened} onEvent={opened.event_id != null && filters.event !== `${opened.folder_id}:${opened.event_id}` ? () => showEvent(`${opened.folder_id}:${opened.event_id}`) : undefined} phrase={mode === "text" ? (response?.english ?? response?.visual_query ?? "") : ""} folder={folders.find((f) => f.id === opened.folder_id)?.display_name} onClose={() => setOpenKey(null)} />}
       </div>
@@ -278,7 +287,7 @@ function Scope({ folders, ids, onChange }: { folders: Folder[]; ids: string[]; o
   return (
     <details className="relative">
       <summary className="cursor-pointer list-none rounded-md border border-line px-3 py-1.5 text-soft hover:bg-ink/5">
-        In {all ? "all folders" : ids.length === 1 ? folders.find((f) => f.id === ids[0])?.display_name : `${ids.length} folders`} ▾
+        {all ? t("In all folders") : ids.length === 1 ? t("In {folder}", { folder: folders.find((f) => f.id === ids[0])?.display_name }) : t("In {n} folders", { n: ids.length })} ▾
       </summary>
       <div className="absolute right-0 z-10 mt-1 flex min-w-56 flex-col gap-1 rounded-md border border-line bg-panel p-2 shadow-lg">
         {folders.map((f) => (
@@ -305,25 +314,26 @@ function Notes({ response, folders, mode, busy, onRemove, reordered, onEvent, li
   const name = (id: string) => folders.find((f) => f.id === id)?.display_name ?? id;
   const notes: { text: string; warn: boolean }[] = [];
   for (const c of response.coverage) {
-    if (c.excluded) notes.push({ text: `${name(c.folder_id)}: ${c.excluded}`, warn: true });
-    else if (c.embedded < c.total) notes.push({ text: `${name(c.folder_id)}: ${count(c.embedded)} of ${count(c.total)} pictures are searchable so far. Scan the folder to index the rest.`, warn: false });
-    else if (mode === "text" && c.described > 0 && c.described < c.total) notes.push({ text: `${name(c.folder_id)}: ${count(c.described)} of ${count(c.total)} pictures are described so far; the others are found by what they show, not by words printed in them.`, warn: false });
-    else if (mode === "image" && c.with_objects < c.total) notes.push({ text: `${name(c.folder_id)}: objects are recorded for ${count(c.with_objects)} of ${count(c.total)} pictures; the others are matched as whole scenes only.`, warn: false });
+    if (c.excluded) notes.push({ text: `${name(c.folder_id)}: ${said(c.excluded)}`, warn: true });
+    else if (c.embedded < c.total) notes.push({ text: t("{folder}: {n} of {total} pictures are searchable so far. Scan the folder to index the rest.", { folder: name(c.folder_id), n: count(c.embedded), total: count(c.total) }), warn: false });
+    else if (mode === "text" && c.described > 0 && c.described < c.total) notes.push({ text: t("{folder}: {n} of {total} pictures are described so far; the others are found by what they show, not by words printed in them.", { folder: name(c.folder_id), n: count(c.described), total: count(c.total) }), warn: false });
+    else if (mode === "image" && c.with_objects < c.total) notes.push({ text: t("{folder}: objects are recorded for {n} of {total} pictures; the others are matched as whole scenes only.", { folder: name(c.folder_id), n: count(c.with_objects), total: count(c.total) }), warn: false });
   }
   return (
     <div className="px-4 pt-3 text-soft">
       <p className="flex flex-wrap items-center gap-x-3">
         <span>
-          {count(response.hits.length)} {response.hits.length === 1 ? "picture" : "pictures"}
-          {response.hits.length >= limit ? ` (the best ${limit})` : ""} · {Math.round(response.took_ms ?? 0)} ms{busy ? " · searching…" : ""}
+          {t(response.hits.length === 1 ? "{n} picture" : "{n} pictures", { n: count(response.hits.length) })}
+          {response.hits.length >= limit ? t(" (the best {n})", { n: limit }) : ""} · {t("{n} ms", { n: Math.round(response.took_ms ?? 0) })}
+          {busy ? ` · ${t("searching…")}` : ""}
         </span>
         <span className="flex-1" />
         <label className="flex items-center gap-2">
-          Show at most
+          {t("Show at most")}
           <select value={limit} onChange={(e) => onLimit(Number(e.target.value))} className="rounded-md border border-line bg-panel px-2 py-1 text-ink">
             {LIMITS.map((n) => (
               <option key={n} value={n}>
-                {n} pictures
+                {t("{n} pictures", { n })}
               </option>
             ))}
           </select>
@@ -331,32 +341,32 @@ function Notes({ response, folders, mode, busy, onRemove, reordered, onEvent, li
       </p>
       {response.filters.length > 0 && (
         <p className="mt-1 flex flex-wrap items-center gap-1.5">
-          {mode === "text" && response.visual_query && <span>Looking for “{response.visual_query}”</span>}
+          {mode === "text" && response.visual_query && <span>{t("Looking for “{words}”", { words: response.visual_query })}</span>}
           {response.filters.map((f) => (
             <button
               key={f.field}
               onClick={() => onRemove(f.field, f.from_query)}
-              title={f.from_query ? "Read out of the query. Click to search for these words instead." : "Chosen in the filter bar. Click to remove."}
+              title={t(f.from_query ? "Read out of the query. Click to search for these words instead." : "Chosen in the filter bar. Click to remove.")}
               className="rounded-full border border-accent bg-accent/15 px-2.5 py-0.5 text-accent hover:bg-accent/25"
             >
-              {f.label} ✕
+              {said(f.label)} ✕
             </button>
           ))}
         </p>
       )}
-      {response.note && <p className="text-warn">{response.note}</p>}
-      {mode === "text" && response.answered_by.length > 0 && <p>Answered with an embedding space from an API: {response.answered_by.join("; ")}.</p>}
-      {mode === "text" && response.english && <p className="selectable">Also searched in English as “{response.english}”.</p>}
-      {mode === "text" && response.parts.length > 1 && <p className="selectable">Each part was also searched on its own: {response.parts.join(" · ")}.</p>}
-      {reordered && <p className={reordered.note ? "text-warn" : ""}>{reordered.note ?? `The first ${reordered.order.length} were put in order by ${reordered.model} after looking at them (${reordered.seconds.toFixed(1)} s).`}</p>}
+      {response.note && <p className="text-warn">{said(response.note)}</p>}
+      {mode === "text" && response.answered_by.length > 0 && <p>{t("Answered with an embedding space from an API: {spaces}.", { spaces: response.answered_by.join("; ") })}</p>}
+      {mode === "text" && response.english && <p className="selectable">{t("Also searched in English as “{words}”.", { words: response.english })}</p>}
+      {mode === "text" && response.parts.length > 1 && <p className="selectable">{t("Each part was also searched on its own: {parts}.", { parts: response.parts.join(" · ") })}</p>}
+      {reordered && <p className={reordered.note ? "text-warn" : ""}>{reordered.note ? said(reordered.note) : t("The first {n} were put in order by {model} after looking at them ({seconds} s).", { n: reordered.order.length, model: reordered.model, seconds: digits(reordered.seconds.toFixed(1)) })}</p>}
       {mode === "text" && response.events.length > 0 && (
         <div className="mt-2 flex flex-wrap gap-2">
           {response.events.map((e) => (
-            <button key={`${e.folder_id}:${e.event_id}`} onClick={() => onEvent(`${e.folder_id}:${e.event_id}`)} title="Show the pictures of this event" className="flex max-w-md items-center gap-3 rounded-lg border border-line bg-panel p-1.5 pr-3 text-left hover:border-accent">
+            <button key={`${e.folder_id}:${e.event_id}`} onClick={() => onEvent(`${e.folder_id}:${e.event_id}`)} title={t("Show the pictures of this event")} className="flex max-w-md items-center gap-3 rounded-lg border border-line bg-panel p-1.5 pr-3 text-left hover:border-accent">
               {e.cover && <img src={convertFileSrc(e.cover)} alt="" draggable={false} className="h-12 w-12 shrink-0 rounded object-cover" />}
               <span className="min-w-0">
-                <span className="block truncate font-semibold text-ink">Event: {e.title}</span>
-                <span className="block truncate text-sm">{e.summary}</span>
+                <span className="block truncate font-semibold text-ink">{t("Event: {title}", { title: said(e.title) })}</span>
+                <span className="block truncate text-sm">{said(e.summary)}</span>
               </span>
             </button>
           ))}
@@ -387,20 +397,20 @@ function FilterBar({ facets, filters, onChange }: { facets: Facets; filters: Fil
   const kinds = KINDS.filter(([k]) => facets.kinds.some((f) => f.value === k));
   return (
     <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-1.5 text-soft">
-      <span>Only</span>
+      <span>{t("Only")}</span>
       {facets.years.length > 0 && (
-        <select aria-label="Year" className={select} value={year} onChange={(e) => onChange({ ...filters, after: e.target.value ? `${e.target.value}-01-01` : null, before: e.target.value ? `${e.target.value}-12-31` : null })}>
-          <option value="">any year</option>
+        <select aria-label={t("Year")} className={select} value={year} onChange={(e) => onChange({ ...filters, after: e.target.value ? `${e.target.value}-01-01` : null, before: e.target.value ? `${e.target.value}-12-31` : null })}>
+          <option value="">{t("any year")}</option>
           {facets.years.map((y) => (
             <option key={y.value} value={y.value}>
-              {y.label} ({count(y.count)})
+              {digits(y.label)} ({count(y.count)})
             </option>
           ))}
         </select>
       )}
       {facets.places.length > 0 && (
-        <select aria-label="Place" className={select} value={filters.place ?? ""} onChange={(e) => onChange({ ...filters, place: e.target.value || null })}>
-          <option value="">any place</option>
+        <select aria-label={t("Place")} className={select} value={filters.place ?? ""} onChange={(e) => onChange({ ...filters, place: e.target.value || null })}>
+          <option value="">{t("any place")}</option>
           {facets.places.map((p) => (
             <option key={p.value} value={p.value}>
               {p.label} ({count(p.count)})
@@ -409,8 +419,8 @@ function FilterBar({ facets, filters, onChange }: { facets: Facets; filters: Fil
         </select>
       )}
       {facets.cameras.length > 0 && (
-        <select aria-label="Camera" className={select} value={filters.camera ?? ""} onChange={(e) => onChange({ ...filters, camera: e.target.value || null })}>
-          <option value="">any camera</option>
+        <select aria-label={t("Camera")} className={select} value={filters.camera ?? ""} onChange={(e) => onChange({ ...filters, camera: e.target.value || null })}>
+          <option value="">{t("any camera")}</option>
           {facets.cameras.map((c) => (
             <option key={c.value} value={c.value}>
               {c.label} ({count(c.count)})
@@ -420,7 +430,7 @@ function FilterBar({ facets, filters, onChange }: { facets: Facets; filters: Fil
       )}
       {kinds.length > 0 && (
         <select
-          aria-label="Kind of picture"
+          aria-label={t("Kind of picture")}
           className={select}
           value={kind}
           onChange={(e) => {
@@ -428,17 +438,17 @@ function FilterBar({ facets, filters, onChange }: { facets: Facets; filters: Fil
             onChange({ ...filters, kind: how === "only" ? k : null, not_kind: how === "not" ? k : null });
           }}
         >
-          <option value="">any kind of picture</option>
+          <option value="">{t("any kind of picture")}</option>
           {kinds.map(([k, plural]) => (
             <option key={k} value={`only:${k}`}>
-              {plural} only ({count(facets.kinds.find((f) => f.value === k)?.count ?? 0)})
+              {t("{kind} only", { kind: t(plural) })} ({count(facets.kinds.find((f) => f.value === k)?.count ?? 0)})
             </option>
           ))}
           {kinds
             .filter(([k]) => k !== "photo")
             .map(([k, plural]) => (
               <option key={`not-${k}`} value={`not:${k}`}>
-                hide {plural}
+                {t("hide {kind}", { kind: t(plural) })}
               </option>
             ))}
         </select>
@@ -467,7 +477,7 @@ function Snippet({ text }: { text: string }) {
   );
 }
 
-const modelName = (m: string) => (m.startsWith("local/") ? "Florence-2 and the text reader, on this PC" : m.replace("/", ": "));
+const modelName = (m: string) => (m.startsWith("local/") ? t("Florence-2 and the text reader, on this PC") : m.replace("/", ": "));
 
 /** One result in full: its description, the text read in it, and why it was found. */
 function Detail({ hit, phrase, folder, onClose, onEvent }: { hit: Hit; phrase: string; folder: string | undefined; onClose: () => void; onEvent?: () => void }) {
@@ -497,7 +507,7 @@ function Detail({ hit, phrase, folder, onClose, onEvent }: { hit: Hit; phrase: s
     <aside className="flex w-80 shrink-0 flex-col gap-3 overflow-y-auto border-l border-line p-4">
       <div className="flex items-start gap-2">
         <h2 className="selectable min-w-0 flex-1 break-words font-semibold">{name}</h2>
-        <button onClick={onClose} aria-label="Close" className="rounded px-2 text-soft hover:bg-ink/5">
+        <button onClick={onClose} aria-label={t("Close")} className="rounded px-2 text-soft hover:bg-ink/5">
           ✕
         </button>
       </div>
@@ -507,33 +517,33 @@ function Detail({ hit, phrase, folder, onClose, onEvent }: { hit: Hit; phrase: s
           <div key={i} className="pointer-events-none absolute rounded-sm border-2 border-accent shadow-[0_0_0_1px_rgba(0,0,0,0.5)]" style={{ left: `${100 * b[0]}%`, top: `${100 * b[1]}%`, width: `${100 * (b[2] - b[0])}%`, height: `${100 * (b[3] - b[1])}%` }} />
         ))}
       </div>
-      {pointed.state === "busy" && <p className="text-soft">Looking for where “{phrase}” is in the picture…</p>}
-      {pointed.state === "done" && pointed.boxes.length === 0 && <p className="text-soft">No one part of the picture stands out for “{phrase}”.</p>}
-      {pointed.state === "failed" && <p className="text-soft">{pointed.message}</p>}
+      {pointed.state === "busy" && <p className="text-soft">{t("Looking for where “{words}” is in the picture…", { words: phrase })}</p>}
+      {pointed.state === "done" && pointed.boxes.length === 0 && <p className="text-soft">{t("No one part of the picture stands out for “{words}”.", { words: phrase })}</p>}
+      {pointed.state === "failed" && <p className="text-soft">{said(pointed.message)}</p>}
       <p className="selectable break-words text-soft">
         {[folder, hit.rel_path, `${hit.width} × ${hit.height}`, day(hit.taken_at), hit.place].filter(Boolean).join(" · ")}
       </p>
       {hit.caption ? (
         <div>
-          <h3 className="font-semibold">Description</h3>
+          <h3 className="font-semibold">{t("Description")}</h3>
           <p className="selectable">{hit.caption}</p>
         </div>
       ) : (
-        <p className="text-soft">This picture is not described yet.</p>
+        <p className="text-soft">{t("This picture is not described yet.")}</p>
       )}
       {hit.text && (
         <div>
-          <h3 className="font-semibold">Text in the picture</h3>
+          <h3 className="font-semibold">{t("Text in the picture")}</h3>
           <p className="selectable whitespace-pre-wrap break-words">{hit.text}</p>
         </div>
       )}
-      {hit.text_model && <p className="text-soft">Written by {modelName(hit.text_model)}.</p>}
+      {hit.text_model && <p className="text-soft">{t("Written by {model}.", { model: modelName(hit.text_model) })}</p>}
       <div>
-        <h3 className="font-semibold">Why it was found</h3>
+        <h3 className="font-semibold">{t("Why it was found")}</h3>
         <ul className="text-soft">
           {hit.why.map((r) => (
             <li key={r.list} className="mt-1">
-              {listName[r.list] ?? r.list}: place {r.rank}
+              {t("{list}: place {rank}", { list: t(listName[r.list] ?? r.list), rank: r.rank })}
               {r.object ? ` (${r.object})` : ""}
               {r.snippet && (
                 <span className="selectable block break-words text-ink">
@@ -546,11 +556,11 @@ function Detail({ hit, phrase, folder, onClose, onEvent }: { hit: Hit; phrase: s
       </div>
       {onEvent && (
         <button onClick={onEvent} className="rounded-md border border-line px-3 py-1.5 hover:bg-ink/5">
-          More from this event
+          {t("More from this event")}
         </button>
       )}
       <button onClick={() => commands.revealInExplorer(hit.folder_id, hit.rel_path)} className="rounded-md border border-line px-3 py-1.5 hover:bg-ink/5">
-        Show the file
+        {t("Show the file")}
       </button>
     </aside>
   );
@@ -563,13 +573,13 @@ function Result({ hit, mode, folder, open, onOpen, onSimilar }: { hit: Hit; mode
   const w = `${100 * hit.width * scale}%`;
   const h = `${100 * hit.height * scale}%`;
   const box = hit.bbox?.length === 4 ? (hit.bbox as number[]) : null;
-  const why = hit.why.map((r) => `${listName[r.list] ?? r.list}: place ${r.rank}${r.object ? ` (${r.object})` : ""}`);
+  const why = hit.why.map((r) => `${t("{list}: place {rank}", { list: t(listName[r.list] ?? r.list), rank: r.rank })}${r.object ? ` (${r.object})` : ""}`);
   const reason =
     mode === "text"
       ? box && hit.object
-        ? `matches most at the ${hit.object}`
+        ? t("matches most at the {object}", { object: hit.object })
         : ""
-      : hit.why.map((r) => (r.list === "object" ? `same object #${r.rank}` : `same scene #${r.rank}`)).join(" · ");
+      : hit.why.map((r) => t(r.list === "object" ? "same object #{rank}" : "same scene #{rank}", { rank: r.rank })).join(" · ");
   const snippet = mode === "text" ? hit.why.find((r) => r.snippet)?.snippet : undefined;
   const caption = [folder, day(hit.taken_at), hit.place].filter(Boolean).join(" · ");
   return (
@@ -577,7 +587,7 @@ function Result({ hit, mode, folder, open, onOpen, onSimilar }: { hit: Hit; mode
       <div
         onClick={onOpen}
         onDoubleClick={() => commands.revealInExplorer(hit.folder_id, hit.rel_path)}
-        title={`${hit.rel_path}\n${hit.width} × ${hit.height}${hit.caption ? `\n${hit.caption}` : ""}\n${why.join("\n")}${hit.also.length ? `\nAlso at: ${hit.also.join(", ")}` : ""}\nClick for details, double-click to show the file`}
+        title={`${hit.rel_path}\n${hit.width} × ${hit.height}${hit.caption ? `\n${hit.caption}` : ""}\n${why.join("\n")}${hit.also.length ? `\n${t("Also at: {paths}", { paths: hit.also.join(", ") })}` : ""}\n${t("Click for details, double-click to show the file")}`}
         className={`relative flex aspect-square cursor-pointer items-center justify-center overflow-hidden rounded bg-ink/5 ${open ? "outline outline-2 outline-accent" : ""}`}
       >
         <div className="relative" style={{ width: w, height: h }}>
@@ -595,7 +605,7 @@ function Result({ hit, mode, folder, open, onOpen, onSimilar }: { hit: Hit; mode
             onSimilar();
           }}
           className="absolute bottom-1 right-1 rounded bg-black/70 px-2 py-1 text-xs text-white opacity-0 focus-visible:opacity-100 group-hover:opacity-100">
-          Find similar
+          {t("Find similar")}
         </button>
       </div>
       <figcaption className="mt-1 text-xs text-soft">
@@ -658,7 +668,7 @@ function QueryPanel(props: { picture: QueryPicture; region: number[] | null; onR
             <button
               key={i}
               onClick={() => onRegion(on ? null : b)}
-              title={`Search for this ${o.class_name} only`}
+              title={t("Search for this {object} only", { object: o.class_name })}
               aria-pressed={on}
               className={`absolute rounded-sm border-2 ${on ? "border-accent bg-accent/20" : "border-white/80 hover:border-accent"} shadow-[0_0_0_1px_rgba(0,0,0,0.5)]`}
               style={{ left: `${100 * b[0]}%`, top: `${100 * b[1]}%`, width: `${100 * (b[2] - b[0])}%`, height: `${100 * (b[3] - b[1])}%` }}
@@ -672,7 +682,7 @@ function QueryPanel(props: { picture: QueryPicture; region: number[] | null; onR
       {picture.objects.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
           <button onClick={() => onRegion(null)} aria-pressed={region == null} className={`rounded-full border px-2.5 py-0.5 ${region == null ? "border-accent bg-accent/15 text-accent" : "border-line text-soft hover:bg-ink/5"}`}>
-            Whole picture
+            {t("Whole picture")}
           </button>
           {picture.objects.map((o, i) => {
             const on = same(region, o.bbox);
@@ -684,15 +694,15 @@ function QueryPanel(props: { picture: QueryPicture; region: number[] | null; onR
           })}
         </div>
       )}
-      {!objectsReady && <p className="text-warn">The object models are not downloaded yet, so pictures are matched as whole scenes only.</p>}
+      {!objectsReady && <p className="text-warn">{t("The object models are not downloaded yet, so pictures are matched as whole scenes only.")}</p>}
       <label className="flex flex-col gap-1">
         <span className="flex justify-between text-soft">
-          <span>Same object or place</span>
-          <span>Same kind of scene</span>
+          <span>{t("Same object or place")}</span>
+          <span>{t("Same kind of scene")}</span>
         </span>
-        <input type="range" min={0} max={1} step={0.05} value={sceneWeight} onChange={(e) => onSceneWeight(Number(e.target.value))} className="accent-accent" aria-label="Balance between the same object and the same kind of scene" />
+        <input type="range" min={0} max={1} step={0.05} value={sceneWeight} onChange={(e) => onSceneWeight(Number(e.target.value))} className="accent-accent" aria-label={t("Balance between the same object and the same kind of scene")} />
       </label>
-      <p className="text-soft">Click a box or a name to search for that object alone, or drag a rectangle on the picture to search for that part of it.</p>
+      <p className="text-soft">{t("Click a box or a name to search for that object alone, or drag a rectangle on the picture to search for that part of it.")}</p>
     </aside>
   );
 }

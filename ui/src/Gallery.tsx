@@ -3,6 +3,7 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { commands, type EventInfo_Serialize as EventInfo, type Folder_Serialize as Folder, type GalleryItem_Serialize as Item, type Progress_Serialize as Progress, type SimilarPage_Serialize as SimilarPage } from "./bindings";
 import { active, count, day, when } from "./format";
+import { rich, said, t } from "./i18n";
 
 const PAGE = 200;
 const SETS = 50; // sets of similar shots read at a time
@@ -83,17 +84,17 @@ export default function Gallery({ folder, version, progress, onScan, onOpenEvent
   }, [folder.id, version, first, last]);
 
   const busy = active(progress);
-  if (failed) return <p className="selectable p-6 text-bad">The gallery could not be read: {failed}</p>;
+  if (failed) return <p className="selectable p-6 text-bad">{t("The gallery could not be read: {message}", { message: said(failed) })}</p>;
 
   return (
     <div className="flex h-full flex-col">
       <div className="flex items-center gap-3 px-4 py-2 text-soft">
         <span>
-          <b className="font-semibold text-ink">{total == null ? "…" : count(total)}</b> pictures in {folder.display_name}
+          {rich("{n} pictures in {folder}", { n: <b className="font-semibold text-ink">{total == null ? "…" : count(total)}</b>, folder: folder.display_name })}
         </span>
         {busy && progress && (
           <span>
-            · scanning, {count(progress.done)} of {count(progress.found)}
+            · {t("scanning, {done} of {found}", { done: count(progress.done), found: count(progress.found) })}
             {progress.scanning ? "+" : ""}
           </span>
         )}
@@ -101,7 +102,7 @@ export default function Gallery({ folder, version, progress, onScan, onOpenEvent
         <div className="flex gap-1 rounded-lg border border-line p-0.5">
           {(["pictures", "events", "similar"] as const).map((v) => (
             <button key={v} onClick={() => setView(v)} aria-pressed={view === v} className={`rounded-md px-3 py-1 ${view === v ? "bg-accent font-semibold text-accent-ink" : "hover:bg-ink/5"}`}>
-              {v === "pictures" ? "Pictures" : v === "events" ? `Events${events?.length ? ` (${count(events.length)})` : ""}` : `Similar shots${similar?.total ? ` (${count(similar.total)})` : ""}`}
+              {v === "pictures" ? t("Pictures") : v === "events" ? `${t("Events")}${events?.length ? ` (${count(events.length)})` : ""}` : `${t("Similar shots")}${similar?.total ? ` (${count(similar.total)})` : ""}`}
             </button>
           ))}
         </div>
@@ -111,10 +112,10 @@ export default function Gallery({ folder, version, progress, onScan, onOpenEvent
       <div ref={scroller} className={`min-h-0 flex-1 overflow-y-auto ${view !== "pictures" ? "hidden" : ""}`} style={{ padding: `0 ${GAP}px` }}>
         {total === 0 && !busy && (
           <div className="flex h-full flex-col items-center justify-center gap-3 text-soft">
-            <p>{folder.missing ? "This folder is not there right now." : "No pictures are catalogued in this folder yet."}</p>
+            <p>{t(folder.missing ? "This folder is not there right now." : "No pictures are catalogued in this folder yet.")}</p>
             {!folder.missing && (
               <button onClick={onScan} className="rounded-md bg-accent px-4 py-2 font-semibold text-accent-ink">
-                Scan now
+                {t("Scan now")}
               </button>
             )}
           </div>
@@ -143,7 +144,7 @@ function Events({ events, onOpen }: { events: EventInfo[] | null; onOpen: (key: 
   if (events.length === 0)
     return (
       <p className="mx-auto max-w-xl p-8 text-center text-soft">
-        No events in this folder yet. An event is four or more pictures taken within a few hours of each other, so it needs pictures that carry the date they were taken. Events are made at the end of a scan.
+        {t("No events in this folder yet. An event is four or more pictures taken within a few hours of each other, so it needs pictures that carry the date they were taken. Events are made at the end of a scan.")}
       </p>
     );
   return (
@@ -151,8 +152,8 @@ function Events({ events, onOpen }: { events: EventInfo[] | null; onOpen: (key: 
       {events.map((e) => (
         <button key={e.event_id} onClick={() => onOpen(`${e.folder_id}:${e.event_id}`)} className="flex flex-col overflow-hidden rounded-lg border border-line bg-panel text-left outline-accent hover:border-accent focus-visible:outline-2">
           {e.cover && <img src={convertFileSrc(e.cover)} alt="" loading="lazy" draggable={false} className="h-40 w-full object-cover" />}
-          <span className="px-3 pt-2 font-semibold">{e.title}</span>
-          <span className="px-3 pb-3 text-sm text-soft">{e.summary}</span>
+          <span className="px-3 pt-2 font-semibold">{said(e.title)}</span>
+          <span className="px-3 pb-3 text-sm text-soft">{said(e.summary)}</span>
         </button>
       ))}
     </div>
@@ -166,20 +167,19 @@ function Similar({ page, onMore, onOpen }: { page: SimilarPage | null; onMore: (
   if (page.total === 0)
     return (
       <p className="mx-auto max-w-xl p-8 text-center text-soft">
-        No similar shots in this folder yet. A set is two or more pictures taken within two minutes of each other that look alike: a burst, or the same scene photographed again. It needs pictures that carry the
-        date they were taken, and it is made at the end of a scan, after the step that finds the objects.
+        {t("No similar shots in this folder yet. A set is two or more pictures taken within two minutes of each other that look alike: a burst, or the same scene photographed again. It needs pictures that carry the date they were taken, and it is made at the end of a scan, after the step that finds the objects.")}
       </p>
     );
   return (
     <div className="min-h-0 flex-1 overflow-y-auto p-4">
       <p className="mb-3 text-soft">
-        {count(page.total)} sets with {count(page.pictures)} pictures: taken within two minutes of each other and alike. Double-click a picture to show its file. Smriti never deletes pictures.
+        {t("{sets} sets with {n} pictures: taken within two minutes of each other and alike. Double-click a picture to show its file. Smriti never deletes pictures.", { sets: count(page.total), n: count(page.pictures) })}
       </p>
       <div className="flex flex-col gap-3">
         {page.sets.map((set) => (
           <section key={set.id} className="rounded-lg border border-line bg-panel p-3">
             <h3 className="mb-2 text-soft">
-              <b className="font-semibold text-ink">{count(set.items.length)} pictures</b> · {when(set.items[0]?.taken_at ?? null)}
+              <b className="font-semibold text-ink">{t("{n} pictures", { n: count(set.items.length) })}</b> · {when(set.items[0]?.taken_at ?? null)}
               {set.items[0]?.place ? ` · ${set.items[0].place}` : ""}
             </h3>
             <div className="flex flex-wrap" style={{ gap: GAP }}>
@@ -192,7 +192,7 @@ function Similar({ page, onMore, onOpen }: { page: SimilarPage | null; onMore: (
       </div>
       {page.sets.length < page.total && (
         <button onClick={onMore} className="mt-3 rounded-md border border-line px-3 py-1.5 hover:bg-ink/5">
-          Show more ({count(page.total - page.sets.length)} sets left)
+          {t("Show more ({n} sets left)", { n: count(page.total - page.sets.length) })}
         </button>
       )}
     </div>
@@ -207,12 +207,12 @@ function Tile({ item, size, onOpen, named }: { item: Item | undefined; size: num
     <figure className="m-0" style={{ width: size }}>
       <button
         onDoubleClick={onOpen}
-        title={`${item.rel_path}\n${item.width} × ${item.height}${item.copies > 1 ? `\n${item.copies} copies in this folder` : ""}\nDouble-click to show the file`}
+        title={`${item.rel_path}\n${item.width} × ${item.height}${item.copies > 1 ? `\n${t("{n} copies in this folder", { n: item.copies })}` : ""}\n${t("Double-click to show the file")}`}
         className="relative block overflow-hidden rounded bg-ink/5 outline-accent focus-visible:outline-2"
         style={{ width: size, height: size }}
       >
         <img src={convertFileSrc(item.thumb)} alt={name} loading="lazy" decoding="async" draggable={false} className="h-full w-full object-cover" />
-        {item.copies > 1 && <span className="absolute right-1 top-1 rounded bg-black/60 px-1.5 text-xs text-white">{item.copies}</span>}
+        {item.copies > 1 && <span className="absolute right-1 top-1 rounded bg-black/60 px-1.5 text-xs text-white">{count(item.copies)}</span>}
       </button>
       <figcaption className="truncate text-xs text-soft" style={{ height: CAPTION, lineHeight: `${CAPTION}px` }}>
         {named ? name : caption || name}
