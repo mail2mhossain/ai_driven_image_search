@@ -456,6 +456,76 @@ export const bn: Record<string, string> = {
   "Query translator's word list": "খোঁজের অনুবাদকের শব্দতালিকা",
   "Text finder (PP-OCRv5)": "লেখা খোঁজার মডেল (PP-OCRv5)",
   "Text reader (EasyOCR Bengali)": "লেখা পড়ার মডেল (EasyOCR বাংলা)",
+  // Errors and notes from the Rust side
+  "This folder is being scanned. Cancel the scan first.": "এই ফোল্ডারের স্ক্যান চলছে। আগে স্ক্যান বাতিল করা দরকার।",
+  "This folder is being scanned. Stop the scan first.": "এই ফোল্ডারের স্ক্যান চলছে। আগে স্ক্যান থামানো দরকার।",
+  "This folder is already being scanned.": "এই ফোল্ডারের স্ক্যান আগে থেকেই চলছে।",
+  "That file is not in this folder's index.": "ফাইলটি এই ফোল্ডারের সূচিতে নেই।",
+  "A folder is being scanned. Wait for it to finish, or cancel it.": "একটি ফোল্ডারের স্ক্যান চলছে। শেষ হওয়া পর্যন্ত অপেক্ষা করা যায়, অথবা স্ক্যান বাতিল করা যায়।",
+  "The models are being downloaded. Stop the download first.": "মডেল নামানো চলছে। আগে নামানো থামানো দরকার।",
+  "The indexes are being moved to another folder. Wait for the move to finish.": "সূচিগুলো অন্য ফোল্ডারে সরানো হচ্ছে। সরানো শেষ হওয়া পর্যন্ত অপেক্ষা করা দরকার।",
+  "The indexes are already being moved.": "সূচি সরানো আগে থেকেই চলছে।",
+  "A folder is being scanned. Wait for it to finish, or cancel it, then move the indexes.": "একটি ফোল্ডারের স্ক্যান চলছে। শেষ হওয়া পর্যন্ত অপেক্ষা করে, অথবা স্ক্যান বাতিল করে, তারপর সূচি সরানো যায়।",
+  "The indexes are already in this folder.": "সূচিগুলো আগে থেকেই এই ফোল্ডারে আছে।",
+  "This folder is on a network drive. An index there is slow and can be damaged, so the indexes stay on a drive of this PC.": "এই ফোল্ডারটি নেটওয়ার্ক ড্রাইভে। সেখানে সূচি ধীর হয় এবং নষ্ট হতে পারে, তাই সূচিগুলো এই কম্পিউটারের ড্রাইভেই থাকে।",
+  "This folder is inside the one the indexes are in now. Choose a folder somewhere else.": "এই ফোল্ডারটি এখন সূচি যেখানে আছে তারই ভেতরে। অন্য কোথাও একটি ফোল্ডার বেছে নেওয়া দরকার।",
+  "There is not enough free space on that drive for the indexes.": "ওই ড্রাইভে সূচিগুলোর জন্য যথেষ্ট খালি জায়গা নেই।",
+  "The move was cancelled.": "সরানো বাতিল করা হয়েছে।",
+  "The models are already being downloaded.": "মডেল নামানো আগে থেকেই চলছে।",
+  "The model files are not downloaded yet.": "মডেল ফাইলগুলো এখনো নামানো হয়নি।",
+  "That picture is no longer in the folder.": "ছবিটি আর ফোল্ডারে নেই।",
+  "Pointing on this PC needs the query in English.": "এই কম্পিউটারে ছবির অংশ দেখাতে খোঁজের কথা ইংরেজিতে লাগে।",
+  "The describing model is not downloaded yet.": "বিবরণ লেখার মডেল এখনো নামানো হয়নি।",
+  "No engine is set for pointing.": "ছবির অংশ দেখানোর জন্য কোনো ইঞ্জিন ঠিক করা নেই।",
+  "No query picture was given.": "খোঁজার জন্য কোনো ছবি দেওয়া হয়নি।",
+  "A region is four numbers.": "ছবির একটি অংশ চারটি সংখ্যা দিয়ে বোঝানো হয়।",
+  'Install "HEIF Image Extensions" and "HEVC Video Extensions" from the Microsoft Store, then scan the folder again.': "Microsoft Store থেকে “HEIF Image Extensions” ও “HEVC Video Extensions” বসিয়ে ফোল্ডারটি আবার স্ক্যান করা দরকার।",
+  "This version of the app has no such embedding space.": "অ্যাপের এই সংস্করণে এমন কোনো এমবেডিং স্পেস নেই।",
+  "This version of the app has no such space: its model was retired or replaced. It is not searched and can only be deleted.": "অ্যাপের এই সংস্করণে এমন কোনো স্পেস নেই: এর মডেল বন্ধ বা বদল করা হয়েছে। এতে খোঁজা হয় না, শুধু মুছে ফেলা যায়।",
+  "Sending this folder's pictures to an API has not been confirmed.": "এই ফোল্ডারের ছবি API-তে পাঠানোর সম্মতি দেওয়া হয়নি।",
+  "This folder is being scanned or a space is being built in it. Wait for that to finish, or stop it.": "এই ফোল্ডারের স্ক্যান চলছে অথবা এতে একটি স্পেস তৈরি হচ্ছে। শেষ হওয়া পর্যন্ত অপেক্ষা করা যায়, অথবা সেটি থামানো যায়।",
+  "This folder is being scanned or a space is being built in it. Stop that first.": "এই ফোল্ডারের স্ক্যান চলছে অথবা এতে একটি স্পেস তৈরি হচ্ছে। আগে সেটি থামানো দরকার।",
+  "Query text is not sent to an API (Settings), so the query was read on this PC.": "খোঁজের কথা API-তে পাঠানো হয় না (সেটিংস), তাই খোঁজের কথা এই কম্পিউটারেই বোঝা হয়েছে।",
+  "That path is not a folder.": "এটি কোনো ফোল্ডার নয়।",
+  "Claude declined to answer this request.": "Claude এই অনুরোধের উত্তর দিতে রাজি হয়নি।",
+  "Claude's answer was cut short.": "Claude-এর উত্তর মাঝপথে কেটে গেছে।",
+  "Claude's answer held no text.": "Claude-এর উত্তরে কোনো লেখা ছিল না।",
+  "Gemini's answer held no vector.": "Gemini-র উত্তরে কোনো ভেক্টর ছিল না।",
+  "The OpenAI model declined to answer this request.": "OpenAI-এর মডেল এই অনুরোধের উত্তর দিতে রাজি হয়নি।",
+  "OpenAI's answer held no text.": "OpenAI-এর উত্তরে কোনো লেখা ছিল না।",
+  "OpenAI's answer held no vector.": "OpenAI-এর উত্তরে কোনো ভেক্টর ছিল না।",
+  "The key is empty.": "কী-টি ফাঁকা।",
+  "The picture is empty.": "ছবিটি ফাঁকা।",
+  "The API stopped answering.": "API উত্তর দেওয়া বন্ধ করেছে।",
+  "The API cannot be reached.": "API-তে পৌঁছানো যাচ্ছে না।",
+  "No vector came back.": "কোনো ভেক্টর ফেরত আসেনি।",
+  "The request failed inside the app.": "অনুরোধটি অ্যাপের ভেতরেই ব্যর্থ হয়েছে।",
+  "the download was stopped": "নামানো থামানো হয়েছে",
+  "not an image format this app reads": "এই অ্যাপ এ ধরনের ছবির ফাইল পড়ে না",
+  "the image is empty": "ছবিটি ফাঁকা",
+  "the codec returned a short buffer": "কোডেক অসম্পূর্ণ তথ্য ফেরত দিয়েছে",
+  "Windows Imaging Component is unavailable": "Windows Imaging Component পাওয়া যাচ্ছে না",
+  "the description": "বিবরণ",
+  "the boxes": "বাক্স",
+  "the order": "ক্রম",
+  "the query": "খোঁজের কথা",
+  "the picture model on this PC": "এই কম্পিউটারের ছবির মডেল",
+  "the caption model on this PC": "এই কম্পিউটারের বিবরণের মডেল",
+  "has not been built in every folder searched": "খোঁজা প্রতিটি ফোল্ডারে তৈরি হয়নি",
+  "was built with a model this version no longer uses for it": "এমন মডেল দিয়ে তৈরি, যা এই সংস্করণ এর জন্য আর ব্যবহার করে না",
+  "is not complete in every folder searched": "খোঁজা প্রতিটি ফোল্ডারে সম্পূর্ণ নয়",
+  "has not been made ready for search": "খোঁজার জন্য প্রস্তুত করা হয়নি",
+
+  // Objects found in a picture (the detector's names)
+  person: "মানুষ", bicycle: "সাইকেল", car: "গাড়ি", motorcycle: "মোটরসাইকেল", airplane: "উড়োজাহাজ", bus: "বাস", train: "ট্রেন", truck: "ট্রাক", boat: "নৌকা",
+  "traffic light": "ট্রাফিক বাতি", "fire hydrant": "ফায়ার হাইড্র্যান্ট", "stop sign": "থামার সংকেত", "parking meter": "পার্কিং মিটার", bench: "বেঞ্চ",
+  bird: "পাখি", cat: "বিড়াল", dog: "কুকুর", horse: "ঘোড়া", sheep: "ভেড়া", cow: "গরু", elephant: "হাতি", bear: "ভালুক", zebra: "জেব্রা", giraffe: "জিরাফ",
+  backpack: "পিঠের ব্যাগ", umbrella: "ছাতা", handbag: "হাতব্যাগ", tie: "টাই", suitcase: "স্যুটকেস", frisbee: "ফ্রিসবি", skis: "স্কি", snowboard: "স্নোবোর্ড",
+  "sports ball": "খেলার বল", kite: "ঘুড়ি", "baseball bat": "বেসবল ব্যাট", "baseball glove": "বেসবল দস্তানা", skateboard: "স্কেটবোর্ড", surfboard: "সার্ফবোর্ড", "tennis racket": "টেনিস র‍্যাকেট",
+  bottle: "বোতল", "wine glass": "পানীয়ের গ্লাস", cup: "কাপ", fork: "কাঁটাচামচ", knife: "ছুরি", spoon: "চামচ", bowl: "বাটি",
+  banana: "কলা", apple: "আপেল", sandwich: "স্যান্ডউইচ", orange: "কমলা", broccoli: "ব্রকলি", carrot: "গাজর", "hot dog": "হট ডগ", pizza: "পিৎজা", donut: "ডোনাট", cake: "কেক",
+  chair: "চেয়ার", couch: "সোফা", "potted plant": "টবের গাছ", bed: "বিছানা", "dining table": "খাবার টেবিল", toilet: "টয়লেট", tv: "টিভি", laptop: "ল্যাপটপ", mouse: "মাউস", remote: "রিমোট", keyboard: "কি-বোর্ড", "cell phone": "মোবাইল ফোন",
+  microwave: "মাইক্রোওয়েভ", oven: "ওভেন", toaster: "টোস্টার", sink: "সিঙ্ক", refrigerator: "ফ্রিজ", book: "বই", clock: "ঘড়ি", vase: "ফুলদানি", scissors: "কাঁচি", "teddy bear": "টেডি বিয়ার", "hair drier": "হেয়ার ড্রায়ার", toothbrush: "টুথব্রাশ",
 };
 
 const MONTHS: Record<string, string> = {
@@ -467,6 +537,18 @@ const num = (s: string) => s.replace(/[0-9]/g, (d) => DIGITS[Number(d)]);
 /** "12 to 14 Feb 2023", "February 2024", "2020 to 2021": dates as the Rust side writes them. */
 const DATES = /^(?:\d{1,2} )?(?:[A-Z][a-z]+ )?(?:\d{4} )?(?:to (?:\d{1,2} )?(?:[A-Z][a-z]+ )?)?\d{4}$/;
 const dates = (s: string) => num(s.replace(/\b[A-Z][a-z]+\b/g, (m) => MONTHS[m] ?? m).replace(/ to /g, " থেকে "));
+/** A caught piece of a message, in Bengali when it is itself a known message. */
+const b = (s: string): string => {
+  if (bn[s]) return bn[s];
+  for (const [pattern, to] of bnPatterns) {
+    const m = pattern.exec(s);
+    if (m && typeof to === "function") {
+      const out = to(m);
+      if (out !== s) return out;
+    }
+  }
+  return s;
+};
 const KINDS: Record<string, string> = { photos: "ফটো", screenshots: "স্ক্রিনশট", documents: "নথি", graphics: "গ্রাফিক্স" };
 
 /** Messages from the Rust side that carry a name or a number: the pattern, and the Bengali
@@ -479,14 +561,62 @@ export const bnPatterns: [RegExp, string | ((m: RegExpExecArray) => string)][] =
   [/^(photos|screenshots|documents|graphics) only$/, (m) => `শুধু ${KINDS[m[1]]}`],
   [/^no (photos|screenshots|documents|graphics)$/, (m) => `${KINDS[m[1]]} বাদ`],
   [/^(\d[\d,]*) pictures$/, "$1টি ছবি"],
-  [/^(\d[\d,]*) pictures\. Captions mention: (.*?)\. Objects seen: (.*?)\.?$/, (m) => `${num(m[1])}টি ছবি। বিবরণে আছে: ${m[2]}। দেখা বস্তু: ${m[3]}।`],
+  [/^(\d[\d,]*) pictures\. Captions mention: (.*?)\. Objects seen: (.*?)\.?$/, (m) => `${num(m[1])}টি ছবি। বিবরণে আছে: ${m[2]}। দেখা বস্তু: ${b(m[3])}।`],
   [/^(\d[\d,]*) pictures\. Captions mention: (.*?)\.?$/, (m) => `${num(m[1])}টি ছবি। বিবরণে আছে: ${m[2]}।`],
-  [/^(\d[\d,]*) pictures\. Objects seen: (.*?)\.?$/, (m) => `${num(m[1])}টি ছবি। দেখা বস্তু: ${m[2]}।`],
+  [/^(\d[\d,]*) pictures\. Objects seen: (.*?)\.?$/, (m) => `${num(m[1])}টি ছবি। দেখা বস্তু: ${b(m[2])}।`],
   [/^On this PC: (.+)$/, "এই কম্পিউটারে: $1"],
   [/^No key saved\. (.+)$/, "কী সংরক্ষিত নেই। $1"],
   [/^About (\$[\d.]+) per 1,000 pictures\. (.*)$/, (m) => `প্রতি ১,০০০ ছবিতে আনুমানিক ${num(m[1])}। ${m[2]}`],
   [/^About (\$[\d.]+) per 1,000 searches\. (.*)$/, (m) => `প্রতি ১,০০০ খোঁজে আনুমানিক ${num(m[1])}। ${m[2]}`],
   [/^Could not load on the graphics card \((.*)\); running on the processor\.$/, (m) => `গ্রাফিক্স কার্ডে চালু করা যায়নি (${m[1]}); প্রসেসরে চলছে।`],
   [/^The self-test failed on the graphics card \(similarity ([\d.]+)\), so this model runs on the processor\.$/, (m) => `গ্রাফিক্স কার্ডে নিজস্ব পরীক্ষায় ব্যর্থ হয়েছে (মিল ${num(m[1])}), তাই এই মডেল প্রসেসরে চলে।`],
+  // Errors and notes that carry a name, a path or a number. `b` puts a caught text in Bengali
+  // when it is a known message, and leaves a name or a path as it is.
+  [/^This run reached the spending limit of (\$[\d.]+) set in Settings\. The pictures described so far are kept; the next scan continues\.$/, (m) => `এবারের কাজ সেটিংসে ঠিক করা খরচের সীমা ${num(m[1])}-এ পৌঁছেছে। এ পর্যন্ত লেখা বিবরণগুলো রাখা আছে; পরের স্ক্যান এখান থেকেই চলবে।`],
+  [/^The folder (.+) is not there\. Reconnect its drive, or use Relocate if it moved\.$/, (m) => `${m[1]} ফোল্ডারটি পাওয়া যাচ্ছে না। এর ড্রাইভটি আবার লাগানো দরকার, অথবা ফোল্ডার সরে গিয়ে থাকলে “নতুন জায়গা দেখানো…” ব্যবহার করা যায়।`],
+  [/^This folder is inside (.+), a folder of pictures\. Smriti does not write into picture folders\.$/, (m) => `এই ফোল্ডারটি ${m[1]}-এর ভেতরে, যা ছবির একটি ফোল্ডার। স্মৃতি ছবির ফোল্ডারে কিছু লেখে না।`],
+  [/^This folder is already added as "(.+)"\.$/, (m) => `এই ফোল্ডারটি আগে থেকেই “${m[1]}” নামে যোগ করা আছে।`],
+  [/^This folder is inside "(.+)" \((.+)\), which is already added and covers it\.$/, (m) => `এই ফোল্ডারটি “${m[1]}” (${m[2]})-এর ভেতরে, যা আগে থেকেই যোগ করা আছে এবং একেও ধরে।`],
+  [/^This folder contains "(.+)" \((.+)\), which is already added\. Remove that one first to add the larger folder\.$/, (m) => `এই ফোল্ডারের ভেতরে “${m[1]}” (${m[2]}) আছে, যা আগে থেকেই যোগ করা। বড় ফোল্ডারটি যোগ করতে আগে ওটি সরানো দরকার।`],
+  [/^The picture's small copy could not be opened: (.*)$/, (m) => `ছবির ছোট প্রতিলিপি খোলা যায়নি: ${m[1]}`],
+  [/^This PC cannot open HEIC pictures yet\. (.*)$/, (m) => `এই কম্পিউটার এখনো HEIC ছবি খুলতে পারে না। ${b(m[1])}`],
+  [/^The picture could not be opened: (.*)$/, (m) => `ছবিটি খোলা যায়নি: ${b(m[1])}`],
+  [/^This space was made with (.+) \((\d+) numbers a vector\)\. This version uses (.+) \((\d+)\) for it, so it is not searched\. Delete it, then build it again\.$/, (m) => `এই স্পেস ${m[1]} দিয়ে তৈরি (প্রতি ভেক্টরে ${num(m[2])}টি সংখ্যা)। এই সংস্করণ এর জন্য ${m[3]} (${num(m[4])}) ব্যবহার করে, তাই এতে খোঁজা হয় না। মুছে আবার তৈরি করা দরকার।`],
+  [/^This space was made with (.+) \((\d+) numbers a vector\), not with (.+) \((\d+)\)\. Delete it, then build it again\.$/, (m) => `এই স্পেস ${m[1]} দিয়ে তৈরি (প্রতি ভেক্টরে ${num(m[2])}টি সংখ্যা), ${m[3]} (${num(m[4])}) দিয়ে নয়। মুছে আবার তৈরি করা দরকার।`],
+  [/^No key is saved for (.+)\. Save one in Settings, API keys\.$/, (m) => `${m[1]}-এর কোনো কী সংরক্ষিত নেই। সেটিংস, API কী-তে একটি সংরক্ষণ করা দরকার।`],
+  [/^No (.+) key is saved\. Add one in Settings, under API keys\.$/, (m) => `${m[1]}-এর কোনো কী সংরক্ষিত নেই। সেটিংস, API কী-তে একটি যোগ করা দরকার।`],
+  [/^Building this space costs about (\$[\d.]+), more than the spending limit of (\$[\d.]+) set in Settings\.$/, (m) => `এই স্পেস তৈরিতে আনুমানিক ${num(m[1])} খরচ হয়, যা সেটিংসে ঠিক করা খরচের সীমা ${num(m[2])}-এর বেশি।`],
+  [/^The embedding space "(.+)" chosen in Settings is not one this version has, so (.+) answered\.$/, (m) => `সেটিংসে বাছাই করা এমবেডিং স্পেস “${m[1]}” এই সংস্করণে নেই, তাই উত্তর দিয়েছে ${b(m[2])}।`],
+  [/^Query text is not sent to an API \(Settings\), so (.+) answered in place of (.+)\.$/, (m) => `খোঁজের কথা API-তে পাঠানো হয় না (সেটিংস), তাই ${b(m[2])}-এর বদলে উত্তর দিয়েছে ${b(m[1])}।`],
+  [/^(.+) could not be checked \((.*)\), so (.+) answered\.$/, (m) => `${b(m[1])} পরীক্ষা করা যায়নি (${b(m[2])}), তাই উত্তর দিয়েছে ${b(m[3])}।`],
+  [/^(.+) So (the (?:picture|caption) model on this PC) answered in place of (.+)\.$/, (m) => `${b(m[1])} তাই ${b(m[3])}-এর বদলে উত্তর দিয়েছে ${b(m[2])}।`],
+  [/^(.+?) ((?:has not been built|was built with|is not complete|has not been made ready).+), so (.+) answered\.$/, (m) => `${b(m[1])} ${b(m[2])}, তাই উত্তর দিয়েছে ${b(m[3])}।`],
+  // What an API answered.
+  [/^(.+?\.) It said: (.*)$/, (m) => `${b(m[1])} সেটি বলেছে: ${m[2]}`],
+  [/^(.+) did not accept the key\.$/, (m) => `${m[1]} কী-টি গ্রহণ করেনি।`],
+  [/^(.+) refused the request for this key\.$/, (m) => `${m[1]} এই কী-র অনুরোধ ফিরিয়ে দিয়েছে।`],
+  [/^(.+) says the account has no credit\.$/, (m) => `${m[1]} বলছে, অ্যাকাউন্টে কোনো ক্রেডিট নেই।`],
+  [/^(.+) says a quota or spending limit of the account is reached\.$/, (m) => `${m[1]} বলছে, অ্যাকাউন্টের কোটা বা খরচের সীমায় পৌঁছে গেছে।`],
+  [/^(.+) is receiving requests too fast\.$/, (m) => `${m[1]}-এ অনুরোধ খুব দ্রুত যাচ্ছে।`],
+  [/^(.+) is overloaded or failing \(HTTP (\d+)\)\.$/, (m) => `${m[1]}-এ চাপ বেশি অথবা সেটি কাজ করছে না (HTTP ${m[2]})।`],
+  [/^(.+) rejected the request \(HTTP (\d+)\)\.$/, (m) => `${m[1]} অনুরোধটি ফিরিয়ে দিয়েছে (HTTP ${m[2]})।`],
+  [/^(.+) could not be reached \((.*)\)\. Check the internet connection\.$/, (m) => `${m[1]}-এ পৌঁছানো যায়নি (${m[2]})। ইন্টারনেট সংযোগ দেখে নেওয়া দরকার।`],
+  [/^The answer for (.+) could not be read\.$/, (m) => `${m[1]}-এর উত্তর পড়া যায়নি।`],
+  [/^Gemini's answer held no text \(status: (.*)\)\.$/, (m) => `Gemini-র উত্তরে কোনো লেখা ছিল না (অবস্থা: ${m[1]})।`],
+  [/^OpenAI's answer was cut short \((.*)\)\.$/, (m) => `OpenAI-এর উত্তর মাঝপথে কেটে গেছে (${m[1]})।`],
+  [/^The credential store cannot be used: (.*)$/, (m) => `কী রাখার জায়গা (Windows Credential Manager) ব্যবহার করা যাচ্ছে না: ${m[1]}`],
+  [/^The key could not be saved: (.*)$/, (m) => `কী সংরক্ষণ করা যায়নি: ${m[1]}`],
+  [/^The key could not be deleted: (.*)$/, (m) => `কী মোছা যায়নি: ${m[1]}`],
+  [/^The picture could not be encoded: (.*)$/, (m) => `ছবিটি পাঠানোর উপযোগী করা যায়নি: ${m[1]}`],
+  [/^The thumbnail could not be read: (.*)$/, (m) => `ছবির ছোট প্রতিলিপি পড়া যায়নি: ${m[1]}`],
+  [/^This version has no engine "(.+)" with a model "(.+)"\.$/, (m) => `এই সংস্করণে “${m[1]}” ইঞ্জিনে “${m[2]}” মডেল নেই।`],
+  [/^This version has no embedding space "(.+)"\.$/, (m) => `এই সংস্করণে “${m[1]}” এমবেডিং স্পেস নেই।`],
+  [/^This version has no embedding client for "(.+)"\.$/, (m) => `এই সংস্করণে “${m[1]}”-এর এমবেডিং ব্যবস্থা নেই।`],
+  // The model download.
+  [/^download (.+?): (.*)$/, (m) => `${m[1]} নামানো যায়নি: ${m[2]}`],
+  [/^(.+) stopped at (\d+) of (\d+) bytes; start the download again to continue$/, (m) => `${m[1]} থেমে গেছে, ${num(m[3])} বাইটের মধ্যে ${num(m[2])}-এ; চালিয়ে যেতে আবার নামানো শুরু করা দরকার`],
+  [/^(.+) arrived damaged \(its checksum does not match\) and was deleted; start the download again$/, (m) => `${m[1]} নষ্ট অবস্থায় এসেছে (এর চেকসাম মেলে না), তাই মুছে ফেলা হয়েছে; আবার নামানো শুরু করা দরকার`],
+  // Several object names in a row: "person, boat".
+  [/^[a-z ]+(?:, [a-z ]+)+$/, (m) => m[0].split(", ").map(b).join(", ")],
   [/^Error: (.+)$/, "$1"],
 ];

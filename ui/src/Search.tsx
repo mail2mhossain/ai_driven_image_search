@@ -544,7 +544,7 @@ function Detail({ hit, phrase, folder, onClose, onEvent }: { hit: Hit; phrase: s
           {hit.why.map((r) => (
             <li key={r.list} className="mt-1">
               {t("{list}: place {rank}", { list: t(listName[r.list] ?? r.list), rank: r.rank })}
-              {r.object ? ` (${r.object})` : ""}
+              {r.object ? ` (${said(r.object)})` : ""}
               {r.snippet && (
                 <span className="selectable block break-words text-ink">
                   <Snippet text={r.snippet} />
@@ -573,11 +573,11 @@ function Result({ hit, mode, folder, open, onOpen, onSimilar }: { hit: Hit; mode
   const w = `${100 * hit.width * scale}%`;
   const h = `${100 * hit.height * scale}%`;
   const box = hit.bbox?.length === 4 ? (hit.bbox as number[]) : null;
-  const why = hit.why.map((r) => `${t("{list}: place {rank}", { list: t(listName[r.list] ?? r.list), rank: r.rank })}${r.object ? ` (${r.object})` : ""}`);
+  const why = hit.why.map((r) => `${t("{list}: place {rank}", { list: t(listName[r.list] ?? r.list), rank: r.rank })}${r.object ? ` (${said(r.object)})` : ""}`);
   const reason =
     mode === "text"
       ? box && hit.object
-        ? t("matches most at the {object}", { object: hit.object })
+        ? t("matches most at the {object}", { object: said(hit.object) })
         : ""
       : hit.why.map((r) => t(r.list === "object" ? "same object #{rank}" : "same scene #{rank}", { rank: r.rank })).join(" · ");
   const snippet = mode === "text" ? hit.why.find((r) => r.snippet)?.snippet : undefined;
@@ -668,7 +668,7 @@ function QueryPanel(props: { picture: QueryPicture; region: number[] | null; onR
             <button
               key={i}
               onClick={() => onRegion(on ? null : b)}
-              title={t("Search for this {object} only", { object: o.class_name })}
+              title={t("Search for this {object} only", { object: said(o.class_name) })}
               aria-pressed={on}
               className={`absolute rounded-sm border-2 ${on ? "border-accent bg-accent/20" : "border-white/80 hover:border-accent"} shadow-[0_0_0_1px_rgba(0,0,0,0.5)]`}
               style={{ left: `${100 * b[0]}%`, top: `${100 * b[1]}%`, width: `${100 * (b[2] - b[0])}%`, height: `${100 * (b[3] - b[1])}%` }}
@@ -688,7 +688,7 @@ function QueryPanel(props: { picture: QueryPicture; region: number[] | null; onR
             const on = same(region, o.bbox);
             return (
               <button key={i} onClick={() => onRegion(on ? null : (o.bbox as number[]))} aria-pressed={on} className={`rounded-full border px-2.5 py-0.5 ${on ? "border-accent bg-accent/15 text-accent" : "border-line text-soft hover:bg-ink/5"}`}>
-                {o.class_name}
+                {said(o.class_name)}
               </button>
             );
           })}
