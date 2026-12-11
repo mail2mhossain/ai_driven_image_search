@@ -23,11 +23,22 @@ type Reorder = { of: Response; order: number[]; model: string; seconds: number; 
 /** Results a vision model may be asked to look at. */
 const RERANKED = 20;
 
-const LIMIT = 100;
+/** How many of the best pictures a search shows: the choices, and the one used until the
+ *  user picks another. The choice is kept between runs of the app. */
+const LIMITS = [20, 50, 100, 200, 500];
+const savedLimit = () => {
+  const n = Number(localStorage.getItem("results-shown"));
+  return LIMITS.includes(n) ? n : 20;
+};
 const TILE = 208;
 const EXTENSIONS = ["jpg", "jpeg", "png", "bmp", "webp", "heic", "heif"];
 
 export default function Search({ folders, models, visible, versions, openEvent, onEventOpened }: Props) {
+  const [limit, setLimit] = useState(savedLimit);
+  const chooseLimit = (n: number) => {
+    localStorage.setItem("results-shown", String(n));
+    setLimit(n);
+  };
   const [mode, setMode] = useState<Mode>("text");
   const [scope, setScope] = useState<string[] | null>(null); // null: every folder
   const [text, setText] = useState("");
@@ -75,10 +86,10 @@ export default function Search({ folders, models, visible, versions, openEvent, 
   };
   // The question, the filters, the scope or the index changed: ask again.
   useEffect(() => {
-    if ((asked.trim() || filtered) && idsKey) run("text", () => commands.searchText(asked, idsKey.split(","), LIMIT, filters, keep));
+    if ((asked.trim() || filtered) && idsKey) run("text", () => commands.searchText(asked, idsKey.split(","), limit, filters, keep));
     else setResults((old) => ({ ...old, text: null }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [asked, filtersKey, keepKey, idsKey, versionKey]);
+  }, [asked, filtersKey, keepKey, idsKey, versionKey, limit]);
 
   useEffect(() => {
     if (idsKey) commands.facets(idsKey.split(",")).then(setFacets).catch(() => setFacets(null));
@@ -151,10 +162,10 @@ export default function Search({ folders, models, visible, versions, openEvent, 
   useEffect(() => {
     if (!source || !picture || !idsKey) return;
     const query: ImageQuery = { ...source, region, scene_weight: sceneWeight };
-    const timer = setTimeout(() => run("image", () => commands.searchImage(query, idsKey.split(","), LIMIT, filters)), 120);
+    const timer = setTimeout(() => run("image", () => commands.searchImage(query, idsKey.split(","), limit, filters)), 120);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source, picture, region, sceneWeight, idsKey, versionKey, filtersKey, run]);
+  }, [source, picture, region, sceneWeight, idsKey, versionKey, filtersKey, run, limit]);
 
   // A picture file dropped on the window becomes the query.
   useEffect(() => {
@@ -238,7 +249,7 @@ export default function Search({ folders, models, visible, versions, openEvent, 
         <div className="min-h-0 flex-1 overflow-y-auto">
           {!ready && <div className="px-4">{models.models ? <ModelDownload state={models} /> : null}</div>}
           {ready && available.length === 0 && <p className="p-8 text-center text-soft">Add a folder of pictures on the Folders screen to search it.</p>}
-          {ready && response && <Notes response={response} folders={folders} mode={mode} busy={busy} onRemove={removeFilter} reordered={reordered} onEvent={showEvent} />}
+          {ready && response && <Notes response={response} folders={folders} mode={mode} busy={busy} onRemove={removeFilter} reordered={reordered} onEvent={showEvent} limit={limit} onLimit={chooseLimit} />}
           {ready && !response && !busy && available.length > 0 && (
             <p className="p-8 text-center text-soft">
               {mode === "text" ? "Type what the picture shows: a place, a thing, a moment. Bengali and English both work." : "Choose a picture to find the same object, the same place or the same kind of scene."}
@@ -290,7 +301,7 @@ function Scope({ folders, ids, onChange }: { folders: Folder[]; ids: string[]; o
 }
 
 /** What the search covered: folders still being indexed, and folders left out with the reason. */
-function Notes({ response, folders, mode, busy, onRemove, reordered, onEvent }: { response: Response; folders: Folder[]; mode: Mode; busy: boolean; onRemove: (field: string, fromQuery: boolean) => void; reordered: Reorder | null; onEvent: (key: string) => void }) {
+function Notes({ response, folders, mode, busy, onRemove, reordered, onEvent, limit, onLimit }: { limit: number; onLimit: (n: number) => void; response: Response; folders: Folder[]; mode: Mode; busy: boolean; onRemove: (field: string, fromQuery: boolean) => void; reordered: Reorder | null; onEvent: (key: string) => void }) {
   const name = (id: string) => folders.find((f) => f.id === id)?.display_name ?? id;
   const notes: { text: string; warn: boolean }[] = [];
   for (const c of response.coverage) {
@@ -301,9 +312,22 @@ function Notes({ response, folders, mode, busy, onRemove, reordered, onEvent }: 
   }
   return (
     <div className="px-4 pt-3 text-soft">
-      <p>
-        {count(response.hits.length)} {response.hits.length === 1 ? "picture" : "pictures"}
-        {response.hits.length === LIMIT ? " (the best 100)" : ""} · {Math.round(response.took_ms ?? 0)} ms{busy ? " · searching…" : ""}
+      <p className="flex flex-wrap items-center gap-x-3">
+        <span>
+          {count(response.hits.length)} {response.hits.length === 1 ? "picture" : "pictures"}
+          {response.hits.length >= limit ? ` (the best ${limit})` : ""} · {Math.round(response.took_ms ?? 0)} ms{busy ? " · searching…" : ""}
+        </span>
+        <span className="flex-1" />
+        <label className="flex items-center gap-2">
+          Show at most
+          <select value={limit} onChange={(e) => onLimit(Number(e.target.value))} className="rounded-md border border-line bg-panel px-2 py-1 text-ink">
+            {LIMITS.map((n) => (
+              <option key={n} value={n}>
+                {n} pictures
+              </option>
+            ))}
+          </select>
+        </label>
       </p>
       {response.filters.length > 0 && (
         <p className="mt-1 flex flex-wrap items-center gap-1.5">

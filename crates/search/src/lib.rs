@@ -18,10 +18,25 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-/// Pictures kept per list before fusion.
+/// Pictures kept per list before fusion, unless more results than this are asked for.
 const LIST_LENGTH: usize = 100;
+
+thread_local! {
+    /// Pictures kept per list in the search this thread is running: LIST_LENGTH, or the
+    /// number of results asked for when that is more, so that 500 results are 500 ranked
+    /// pictures and not the first 100 with leftovers after them. Up to 100 results the lists
+    /// are as they always were, and so is the order measured on the gold set.
+    static DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(LIST_LENGTH) };
+}
+
+fn depth() -> usize {
+    DEPTH.get()
+}
+
 /// Items read per list and folder: several items of one picture may be among the best.
-const ITEMS_PER_LIST: usize = 400;
+fn items_per_list() -> usize {
+    4 * depth()
+}
 /// How much better than its whole picture an object must match a text query to be pointed at.
 const POINTER_MARGIN: f32 = 1.25;
 /// Objects of the query picture that are searched for besides the whole picture.
@@ -229,7 +244,7 @@ impl FolderIndex {
             "inst" => self.inst.as_ref(),
             other => self.api.get(other),
         };
-        reader.map_or(Vec::new(), |r| r.search(query, ITEMS_PER_LIST, Some(allowed)).into_iter().map(|h| (h.obj_idx < 0, Ranked { key: (folder, h.asset_id), item_id: h.item_id, score: h.score })).collect())
+        reader.map_or(Vec::new(), |r| r.search(query, items_per_list(), Some(allowed)).into_iter().map(|h| (h.obj_idx < 0, Ranked { key: (folder, h.asset_id), item_id: h.item_id, score: h.score })).collect())
     }
 }
 
@@ -347,6 +362,7 @@ impl Searcher {
     /// Search by text, with what a language model made of the query beside the query itself.
     #[allow(clippy::too_many_arguments)]
     pub fn text_asked(&self, engine: &Engine, scopes: &[Scope], query: &str, limit: usize, tuning: &Tuning, filters: &Filters, asked: &Asked) -> Result<SearchResponse> {
+        DEPTH.set(limit.max(LIST_LENGTH));
         let started = Instant::now();
         let mut open = self.open.lock().unwrap();
         let (folders, coverage) = self.prepare(&mut open, engine, scopes)?;
@@ -439,7 +455,7 @@ impl Searcher {
             let mut found: HashMap<AssetKey, Ranked> = HashMap::new();
             for expression in std::iter::once(query).chain(everywhere).filter_map(smriti_core::keywords::expression) {
                 for (i, folder) in folders.iter().enumerate().filter_map(|(i, f)| f.map(|f| (i as u16, f))) {
-                    for hit in folder.db.keywords(&expression, 2 * LIST_LENGTH)?.into_iter().filter(|h| allowed[i as usize].contains(h.asset_id as u32)) {
+                    for hit in folder.db.keywords(&expression, 2 * depth())?.into_iter().filter(|h| allowed[i as usize].contains(h.asset_id as u32)) {
                         let key = (i, hit.asset_id);
                         if found.get(&key).is_none_or(|old| hit.score > old.score) {
                             extras.snippets.insert(key, hit.snippet);
@@ -449,7 +465,7 @@ impl Searcher {
                 }
             }
             if !found.is_empty() {
-                lists.push(RankedList { name: "keywords", weight: tuning.keywords, entries: collapse(found.into_values(), LIST_LENGTH) });
+                lists.push(RankedList { name: "keywords", weight: tuning.keywords, entries: collapse(found.into_values(), depth()) });
             }
         }
         // A query with several parts: each part is searched on its own, and a picture is
@@ -483,7 +499,7 @@ impl Searcher {
                     }
                 }
             }
-            let entries = collapse(total.into_iter().map(|(key, sum)| Ranked { key, item_id: -1, score: -sum / parts.len() as f32 }), LIST_LENGTH);
+            let entries = collapse(total.into_iter().map(|(key, sum)| Ranked { key, item_id: -1, score: -sum / parts.len() as f32 }), depth());
             lists.push(RankedList { name: "parts", weight: tuning.parts, entries });
         }
         // Events whose summary has every word of the query. They are shown above the
@@ -508,7 +524,7 @@ impl Searcher {
             events.truncate(EVENTS_SHOWN);
         }
         if tuning.event > 0.0 && !in_event.is_empty() {
-            lists.push(RankedList { name: "event", weight: tuning.event, entries: collapse(in_event, LIST_LENGTH) });
+            lists.push(RankedList { name: "event", weight: tuning.event, entries: collapse(in_event, depth()) });
         }
         let fused = if tuning.by_score { ScoreFusion.fuse(&lists) } else { WeightedRrf::default().fuse(&lists) };
         let mut response = done(hits(scopes, &folders, fused, limit, &extras)?, coverage, started);
@@ -573,6 +589,7 @@ impl Searcher {
 
     #[allow(clippy::too_many_arguments)]
     pub fn image_filtered(&self, engine: &Engine, scopes: &[Scope], picture: &RgbImage, region: Option<[f32; 4]>, scene_weight: f32, limit: usize, filters: &Filters) -> Result<SearchResponse> {
+        DEPTH.set(limit.max(LIST_LENGTH));
         let started = Instant::now();
         let mut open = self.open.lock().unwrap();
         let (folders, coverage) = self.prepare(&mut open, engine, scopes)?;
@@ -657,7 +674,7 @@ pub fn objects_in(engine: &Engine, picture: &RgbImage) -> Result<Vec<Detection>>
 /// `whole`: only whole pictures (true), only objects (false), or both (None).
 fn merged(folders: &[Option<&FolderIndex>], allowed: &[RoaringBitmap], space: &str, queries: &[Vec<f32>], whole: Option<bool>) -> Vec<Ranked> {
     let all = folders.iter().enumerate().filter_map(|(i, f)| f.map(|f| (i as u16, f))).flat_map(|(i, f)| queries.iter().flat_map(move |q| f.list(space, i, q, &allowed[i as usize])));
-    collapse(all.filter(|(is_whole, _)| whole.is_none_or(|w| w == *is_whole)).map(|(_, r)| r), LIST_LENGTH)
+    collapse(all.filter(|(is_whole, _)| whole.is_none_or(|w| w == *is_whole)).map(|(_, r)| r), depth())
 }
 
 /// The top of the fused ranking with everything a result tile shows.

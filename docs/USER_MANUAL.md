@@ -92,7 +92,7 @@ Choose **By text** on the Search screen, type a description and press **Search**
 - A place, a year or a camera in the search is understood when the folder's pictures carry it: *Cox's Bazar 2023*, *last year*. Smriti turns such words into a filter and shows it under the search box. Click the filter to search for the words instead.
 - A Bengali search is also searched in English, and the line **Also searched in English as** shows the wording used.
 
-Smriti shows the best 100 pictures, the best first. When nothing has to do with the words, it says **Nothing was found**.
+Smriti shows the best 20 pictures, the best first. **Show at most**, on the right above the results, changes that to 50, 100, 200 or 500; the choice is remembered. Fewer pictures appear when fewer have to do with the words: weak matches are left out, whatever the number chosen. When nothing has to do with the words, it says **Nothing was found**.
 
 The first search after starting the app takes longer, because the models are being loaded.
 
