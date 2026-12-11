@@ -55,7 +55,7 @@ The full design is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | 8 | Scale and tuning: search timed at 1,000,000 vectors, smaller vectors, objects in text search, the two picture models, similarity floors, list weights | Measured on the 38 gold pictures, not on a real folder; DINOv3 not compared (its licence is unread) |
 | 9 | macOS | Postponed: Windows only for now |
 
-- [docs/USER_MANUAL.md](docs/USER_MANUAL.md): how to use the app. The same text is the Help screen (F1).
+- [docs/USER_MANUAL.md](docs/USER_MANUAL.md): how to use the app. The same text is the Help screen (F1). In Bengali: [docs/USER_MANUAL.bn.md](docs/USER_MANUAL.bn.md); the Help screen switches between the two.
 - [docs/PLAN.md](docs/PLAN.md): the phase-by-phase plan.
 - [docs/PHASE0_RESULTS.md](docs/PHASE0_RESULTS.md): what was measured, including what failed.
 - [docs/TUNING_RESULTS.md](docs/TUNING_RESULTS.md): the defaults of search and the measurement behind each.

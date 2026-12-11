@@ -15,6 +15,7 @@ type Props = {
   onProblem: (message: string) => void;
   watching: boolean;
   onWatching: (on: boolean) => void;
+  onIndexesMoved: () => void;
 };
 
 const pickFolder = () => open({ directory: true, multiple: false, title: "Choose a folder of pictures" });
@@ -67,7 +68,10 @@ export default function Folders(props: Props) {
         <IndexesPlace
           refresh={`${folders.map((f) => f.id).join()} ${Object.values(props.versions).join()}`}
           scanning={folders.some((f) => active(props.progress[f.id]))}
-          onMoved={onChanged}
+          onMoved={() => {
+            onChanged();
+            props.onIndexesMoved();
+          }}
         />
       </div>
     </div>

@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 // The manual is one file, read here and by anyone who opens the repository or the website.
+import manualBn from "../../docs/USER_MANUAL.bn.md?raw";
 import manual from "../../docs/USER_MANUAL.md?raw";
 
 type Block = { kind: "heading" | "text"; text: string } | { kind: "list"; ordered: boolean; items: string[] } | { kind: "table"; rows: string[][] };
@@ -18,8 +19,11 @@ function parse(source: string): Section[] {
     if (line.startsWith("# ")) continue; // the title is drawn by the screen
     if (line.startsWith("## ")) {
       if (current.title || current.blocks.length) sections.push(current);
-      const title = line.slice(3).trim();
-      current = { id: anchor(title), title, blocks: [], plain: title };
+      // A heading may name its own id, `## শিরোনাম {#folders}`, so that a translation keeps
+      // the ids F1 asks for.
+      const named = line.slice(3).trim().match(/^(.*?)\s*\{#([\w-]+)\}$/);
+      const title = named ? named[1] : line.slice(3).trim();
+      current = { id: named ? named[2] : anchor(title), title, blocks: [], plain: title };
     } else if (line.startsWith("### ")) {
       current.blocks.push({ kind: "heading", text: line.slice(4).trim() });
     } else if (/^(- |\d+\. )/.test(line)) {
@@ -104,7 +108,13 @@ function BlockView({ block }: { block: Block }) {
 
 /** The user manual, with its contents at the side and a box to look for a word in it. */
 export default function Help({ section }: { section: { id: string; asked: number } | null }) {
-  const sections = useMemo(() => parse(manual), []);
+  const [language, setLanguage] = useState<"en" | "bn">(() => (localStorage.getItem("help-language") === "bn" ? "bn" : "en"));
+  const bn = language === "bn";
+  const sections = useMemo(() => parse(bn ? manualBn : manual), [bn]);
+  const choose = (l: "en" | "bn") => {
+    localStorage.setItem("help-language", l);
+    setLanguage(l);
+  };
   const [wanted, setWanted] = useState("");
   const page = useRef<HTMLDivElement>(null);
   const words = wanted.toLowerCase().split(/\s+/).filter(Boolean);
@@ -122,11 +132,18 @@ export default function Help({ section }: { section: { id: string; asked: number
   return (
     <div className="flex h-full min-h-0">
       <nav aria-label="Contents of the help" className="flex w-64 shrink-0 flex-col gap-3 overflow-y-auto border-r border-line bg-panel p-4">
+        <div role="group" aria-label="Language of the help" className="flex gap-1 rounded-md border border-line p-1">
+          {(["en", "bn"] as const).map((l) => (
+            <button key={l} onClick={() => choose(l)} aria-pressed={language === l} className={`flex-1 rounded px-2 py-1 ${language === l ? "bg-accent font-semibold text-accent-ink" : "text-soft hover:bg-ink/5 hover:text-ink"}`}>
+              {l === "en" ? "English" : "বাংলা"}
+            </button>
+          ))}
+        </div>
         <input
           value={wanted}
           onChange={(e) => setWanted(e.target.value)}
-          placeholder="Look for a word in the help"
-          aria-label="Look for a word in the help"
+          placeholder={bn ? "নির্দেশিকায় শব্দ খোঁজা" : "Look for a word in the help"}
+          aria-label={bn ? "নির্দেশিকায় শব্দ খোঁজা" : "Look for a word in the help"}
           className="selectable rounded-md border border-line bg-panel px-3 py-1.5 outline-accent focus:outline-2"
         />
         <ul className="flex flex-col gap-0.5">
@@ -140,11 +157,11 @@ export default function Help({ section }: { section: { id: string; asked: number
               </li>
             ))}
         </ul>
-        {words.length > 0 && shown.length === 0 && <p className="text-soft">No part of the help has these words.</p>}
+        {words.length > 0 && shown.length === 0 && <p className="text-soft">{bn ? "নির্দেশিকার কোনো অংশে এই শব্দগুলো নেই।" : "No part of the help has these words."}</p>}
       </nav>
       <div ref={page} className="selectable min-h-0 flex-1 overflow-y-auto">
         <article className="mx-auto max-w-3xl p-6 pb-16">
-          <h1 className="text-xl font-semibold">Help</h1>
+          <h1 className="text-xl font-semibold">{bn ? "সহায়িকা" : "Help"}</h1>
           {shown.map((s) => (
             <section key={s.id} id={`help-${s.id}`} className="scroll-mt-2">
               {s.title && <h2 className="mt-8 border-b border-line pb-1 text-lg font-semibold">{s.title}</h2>}

@@ -255,6 +255,8 @@ export default function App() {
             progress={progress}
             versions={versions}
             onChanged={refreshFolders}
+            // Thumbnails are files in the index: results on screen are read again from the new place.
+            onIndexesMoved={() => folders.forEach((f) => bump(f.id))}
             onSelect={(id) => {
               select(id);
               setScreen("gallery");
