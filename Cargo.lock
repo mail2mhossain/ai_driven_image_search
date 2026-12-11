@@ -4044,7 +4044,7 @@ checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
 name = "smriti"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "image",
@@ -4064,12 +4064,13 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
+ "tauri-plugin-single-instance",
  "tauri-specta",
 ]
 
 [[package]]
 name = "smriti-cli"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "image",
@@ -4086,7 +4087,7 @@ dependencies = [
 
 [[package]]
 name = "smriti-core"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "image",
  "serde",
@@ -4095,7 +4096,7 @@ dependencies = [
 
 [[package]]
 name = "smriti-inference"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
@@ -4115,7 +4116,7 @@ dependencies = [
 
 [[package]]
 name = "smriti-pipeline"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "blake3",
@@ -4133,7 +4134,7 @@ dependencies = [
 
 [[package]]
 name = "smriti-platform"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "smriti-core",
@@ -4142,7 +4143,7 @@ dependencies = [
 
 [[package]]
 name = "smriti-providers"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "base64 0.22.1",
  "image",
@@ -4154,7 +4155,7 @@ dependencies = [
 
 [[package]]
 name = "smriti-search"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "image",
@@ -4167,7 +4168,7 @@ dependencies = [
 
 [[package]]
 name = "smriti-store"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "blake3",
@@ -4680,6 +4681,22 @@ dependencies = [
  "thiserror 2.0.21",
  "url",
  "windows 0.62.2",
+ "zbus",
+]
+
+[[package]]
+name = "tauri-plugin-single-instance"
+version = "2.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "726b6da0dd5bd1344f84f4108a622c07d01923baacb5c803a605189672c5352f"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tauri",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "windows-sys 0.61.2",
  "zbus",
 ]
 

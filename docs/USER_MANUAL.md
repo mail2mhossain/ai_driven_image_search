@@ -227,6 +227,8 @@ What is sent, when an API is chosen:
 
 **The drive Windows is on is filling up.** The indexes are the part that grows. On the Folders screen, under **Where the indexes are kept**, press **Change…** and choose a folder on a larger drive.
 
+**Starting Smriti again does not open a second window.** Only one copy of Smriti runs at a time, so that two copies never write the same index. A second start brings the window that is already open to the front.
+
 **The first search is slow.** The models are loaded at the first search after the app starts. Later searches are faster.
 
 **A picture that is in the folder is not found.** Look at the notes above the results and at the folder's card: the scan may not have reached it yet. Press **Scan now**. A picture added while Smriti was closed is found by the next scan.

@@ -275,6 +275,17 @@ fn main() {
     builder.export(specta_typescript::Typescript::default(), "../ui/src/bindings.ts").expect("export the TypeScript bindings");
 
     tauri::Builder::default()
+        // One running copy: two would write the same indexes and settings. A second start
+        // ends at once and brings the window of the first to the front. Registered first, as
+        // the plugin asks.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+            log::write("a second start was turned away: Smriti is already running");
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(builder.invoke_handler())
