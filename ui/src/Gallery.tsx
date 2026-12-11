@@ -1,10 +1,11 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { commands, type EventInfo_Serialize as EventInfo, type Folder_Serialize as Folder, type GalleryItem_Serialize as Item, type Progress_Serialize as Progress } from "./bindings";
-import { active, count, day } from "./format";
+import { commands, type EventInfo_Serialize as EventInfo, type Folder_Serialize as Folder, type GalleryItem_Serialize as Item, type Progress_Serialize as Progress, type SimilarPage_Serialize as SimilarPage } from "./bindings";
+import { active, count, day, when } from "./format";
 
 const PAGE = 200;
+const SETS = 50; // sets of similar shots read at a time
 const CELL = 176; // smallest width of a tile, in CSS pixels
 const GAP = 8;
 const CAPTION = 22;
@@ -14,7 +15,21 @@ type Props = { folder: Folder; version: number; progress: Progress | undefined; 
 /** The selected folder's pictures, newest first. Only the rows on screen exist in the page,
  *  and only the pages those rows need are read, so 50,000 pictures scroll like 50. */
 export default function Gallery({ folder, version, progress, onScan, onOpenEvent }: Props) {
-  const [view, setView] = useState<"pictures" | "events">("pictures");
+  const [view, setView] = useState<"pictures" | "events" | "similar">("pictures");
+  // The first page of similar shots; "Show more" reads further ones.
+  const [similar, setSimilar] = useState<SimilarPage | null>(null);
+  useEffect(() => {
+    commands
+      .similarSets(folder.id, 0, SETS)
+      .then(setSimilar)
+      .catch(() => setSimilar({ total: 0, pictures: 0, sets: [] }));
+  }, [folder.id, version]);
+  const moreSimilar = () =>
+    similar &&
+    commands
+      .similarSets(folder.id, similar.sets.length, SETS)
+      .then((next) => setSimilar({ ...next, sets: [...similar.sets, ...next.sets] }))
+      .catch(() => {});
   const [events, setEvents] = useState<EventInfo[] | null>(null);
   useEffect(() => {
     commands
@@ -84,15 +99,16 @@ export default function Gallery({ folder, version, progress, onScan, onOpenEvent
         )}
         <div className="flex-1" />
         <div className="flex gap-1 rounded-lg border border-line p-0.5">
-          {(["pictures", "events"] as const).map((v) => (
+          {(["pictures", "events", "similar"] as const).map((v) => (
             <button key={v} onClick={() => setView(v)} aria-pressed={view === v} className={`rounded-md px-3 py-1 ${view === v ? "bg-accent font-semibold text-accent-ink" : "hover:bg-ink/5"}`}>
-              {v === "pictures" ? "Pictures" : `Events${events?.length ? ` (${count(events.length)})` : ""}`}
+              {v === "pictures" ? "Pictures" : v === "events" ? `Events${events?.length ? ` (${count(events.length)})` : ""}` : `Similar shots${similar?.total ? ` (${count(similar.total)})` : ""}`}
             </button>
           ))}
         </div>
       </div>
       {view === "events" && <Events events={events} onOpen={onOpenEvent} />}
-      <div ref={scroller} className={`min-h-0 flex-1 overflow-y-auto ${view === "events" ? "hidden" : ""}`} style={{ padding: `0 ${GAP}px` }}>
+      {view === "similar" && <Similar page={similar} onMore={moreSimilar} onOpen={(item) => commands.revealInExplorer(folder.id, item.rel_path)} />}
+      <div ref={scroller} className={`min-h-0 flex-1 overflow-y-auto ${view !== "pictures" ? "hidden" : ""}`} style={{ padding: `0 ${GAP}px` }}>
         {total === 0 && !busy && (
           <div className="flex h-full flex-col items-center justify-center gap-3 text-soft">
             <p>{folder.missing ? "This folder is not there right now." : "No pictures are catalogued in this folder yet."}</p>
@@ -143,7 +159,47 @@ function Events({ events, onOpen }: { events: EventInfo[] | null; onOpen: (key: 
   );
 }
 
-function Tile({ item, size, onOpen }: { item: Item | undefined; size: number; onOpen: () => void }) {
+/** The folder's sets of similar shots, the newest first: pictures taken moments apart that
+ *  look alike. Each set is one row, in the order taken. Nothing is deleted here. */
+function Similar({ page, onMore, onOpen }: { page: SimilarPage | null; onMore: () => void; onOpen: (item: Item) => void }) {
+  if (!page) return null;
+  if (page.total === 0)
+    return (
+      <p className="mx-auto max-w-xl p-8 text-center text-soft">
+        No similar shots in this folder yet. A set is two or more pictures taken within two minutes of each other that look alike: a burst, or the same scene photographed again. It needs pictures that carry the
+        date they were taken, and it is made at the end of a scan, after the step that finds the objects.
+      </p>
+    );
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto p-4">
+      <p className="mb-3 text-soft">
+        {count(page.total)} sets with {count(page.pictures)} pictures: taken within two minutes of each other and alike. Double-click a picture to show its file. Smriti never deletes pictures.
+      </p>
+      <div className="flex flex-col gap-3">
+        {page.sets.map((set) => (
+          <section key={set.id} className="rounded-lg border border-line bg-panel p-3">
+            <h3 className="mb-2 text-soft">
+              <b className="font-semibold text-ink">{count(set.items.length)} pictures</b> · {when(set.items[0]?.taken_at ?? null)}
+              {set.items[0]?.place ? ` · ${set.items[0].place}` : ""}
+            </h3>
+            <div className="flex flex-wrap" style={{ gap: GAP }}>
+              {set.items.map((item) => (
+                <Tile key={item.asset_id} item={item} size={148} onOpen={() => onOpen(item)} named />
+              ))}
+            </div>
+          </section>
+        ))}
+      </div>
+      {page.sets.length < page.total && (
+        <button onClick={onMore} className="mt-3 rounded-md border border-line px-3 py-1.5 hover:bg-ink/5">
+          Show more ({count(page.total - page.sets.length)} sets left)
+        </button>
+      )}
+    </div>
+  );
+}
+
+function Tile({ item, size, onOpen, named }: { item: Item | undefined; size: number; onOpen: () => void; named?: boolean }) {
   if (!item) return <div className="rounded bg-ink/5" style={{ width: size, height: size }} />;
   const caption = [day(item.taken_at), item.place].filter(Boolean).join(" · ");
   const name = item.rel_path.slice(item.rel_path.lastIndexOf("/") + 1);
@@ -159,7 +215,7 @@ function Tile({ item, size, onOpen }: { item: Item | undefined; size: number; on
         {item.copies > 1 && <span className="absolute right-1 top-1 rounded bg-black/60 px-1.5 text-xs text-white">{item.copies}</span>}
       </button>
       <figcaption className="truncate text-xs text-soft" style={{ height: CAPTION, lineHeight: `${CAPTION}px` }}>
-        {caption || name}
+        {named ? name : caption || name}
       </figcaption>
     </figure>
   );

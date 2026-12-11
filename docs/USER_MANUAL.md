@@ -43,7 +43,7 @@ Press **Add a folder** and choose the folder. The scan has six steps. The folder
 3. **Finding the objects in each picture.** After this step search by image can find one object.
 4. **Sorting pictures into photos, screenshots, documents and graphics.** This takes a moment.
 5. **Describing each picture and reading the text in it.** A short description is written, and printed words are read. This is the slowest step. Search already works while it runs.
-6. **Grouping pictures into events.** Pictures taken close together in time are put into events.
+6. **Grouping pictures into events and similar shots.** Pictures taken close together in time are put into events, and those taken moments apart that look alike into sets of similar shots.
 
 A scan can be paused with **Pause**, or ended with **Stop**. Nothing is lost: the next scan continues from where the last one ended. Closing Smriti during a scan is also safe.
 
@@ -144,6 +144,16 @@ Notes above the results say when a folder is not fully scanned yet, for example 
 The Gallery shows every picture of one folder. Choose the folder at the top right. Double-click a picture to show the file in File Explorer.
 
 **Events** lists the folder's events, each with its date, place and number of pictures. Click one to see its pictures in Search.
+
+### Similar shots
+
+**Similar shots** lists pictures that were taken within two minutes of each other and look alike: a burst, or the same scene photographed a few times to get one good picture. Each set is one row, in the order the pictures were taken, with the newest set first.
+
+- It helps to find the sets where only one or two pictures are worth keeping. Smriti itself never deletes or changes a picture: double-click one to show its file, and decide there.
+- A set needs pictures that carry the date and time they were taken. Screenshots and downloaded pictures usually do not, so they are not grouped.
+- The sets are made at the end of a scan, once the step that finds objects has reached the pictures.
+- Pictures that look alike but were taken at different times are not put in a set. **Find similar** on a search result finds those.
+- Exact and near-exact copies of one picture are not listed as a set either: Smriti already counts those as one picture and shows the number of copies on it.
 
 ## Settings
 

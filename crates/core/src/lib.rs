@@ -4,6 +4,7 @@ pub mod keywords;
 pub mod events;
 pub mod query;
 pub mod roles;
+pub mod similar;
 
 pub use roles::{Choice, Engines, Role};
 
@@ -362,6 +363,22 @@ pub struct GalleryItem {
     pub place: Option<String>,
     /// How many files in the folder have this content.
     pub copies: u32,
+}
+
+/// Pictures taken moments apart that look alike, in the order taken.
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+pub struct SimilarSet {
+    pub id: u32,
+    pub items: Vec<GalleryItem>,
+}
+
+/// One page of a folder's sets of similar shots, the newest set first.
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+pub struct SimilarPage {
+    /// Sets in the folder, and the pictures in all of them.
+    pub total: u32,
+    pub pictures: u32,
+    pub sets: Vec<SimilarSet>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Type)]

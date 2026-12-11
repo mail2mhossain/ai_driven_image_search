@@ -110,7 +110,7 @@ function FolderCard({ folder, hardware, selected, progress, versions, onChanged,
       : q.stage === "kinds"
         ? "Sorting pictures into photos, screenshots, documents and graphics…"
         : q.stage === "events"
-        ? "Grouping pictures into events…"
+        ? "Grouping pictures into events and similar shots…"
         : q.stage === "space"
         ? `Building an embedding space from an API (Settings, Embedding spaces): ${count(q.space_done)} of ${count(q.space_total)} vectors.`
         : q.stage === "text"

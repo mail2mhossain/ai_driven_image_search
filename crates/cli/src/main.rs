@@ -235,6 +235,7 @@ fn main() -> Result<()> {
         Some("eval-scores") => tune::eval_scores(profile, use_gpu, arg(1)?, Path::new("eval/gold.tsv"), Path::new(args.get(2).map_or("eval/absent.tsv", String::as_str)))?,
         Some("bench-quant") => tune::bench_quant(profile, use_gpu, arg(1)?, arg(2)?, args.get(3).map(Path::new))?,
         Some("objects") => tune::objects(arg(1)?)?,
+        Some("similar-shots") => tune::similar(arg(1)?, args.get(2).map(|s| s.parse()).transpose()?, args.get(3).map(|s| s.parse()).transpose()?)?,
         Some("bench-vectors") => search::bench_vectors(arg(1)?.parse()?, arg(2)?.parse()?, arg(3)?.parse()?)?,
         Some("generate") => generate(Path::new(arg(1)?), arg(2)?.parse()?)?,
         Some("places") => {

@@ -195,6 +195,35 @@ score 30 and 28, two English queries below the picture list alone and one Bengal
 above it. **This is the default with the weakest evidence, and it is to be measured again
 on a real folder.**
 
+## Similar shots
+
+Added after Phase 8. Pictures taken at most 120 seconds apart whose whole-picture DINOv2
+vectors have a cosine of 0.75 or more are put into one set (`crates/core/src/similar.rs`).
+A set can grow through a chain: the first picture like the second, the second like the third.
+
+How the threshold was chosen:
+
+| Pairs | Cosine |
+|---|---|
+| 561 pairs of unrelated real photos (the events test folder) | highest 0.62; 4 pairs at 0.5 or more |
+| 12 real photos, each with 7 simulated repeat shots: shifted 3% and 8%, panned 15% and 30%, zoomed, tilted 5 degrees, mirrored | of the 322 pairs at 0.6 or more, 320 are at 0.75 or more and 313 at 0.8 or more |
+
+With no time window at all, a threshold of 0.8 gave exactly the 12 sets and joined no two
+different photos. 0.75 sits in the empty stretch between the two groups, and the 120-second
+window is a second guard.
+
+What this does not show: the repeat shots are simulated from one file each. In real repeat
+shots people and things move between pictures, which lowers the cosine, so real sets may be
+split more often than here. No real burst photos were available to measure.
+
+Cost: each picture is compared only with those taken in the 120 seconds before it (at most
+48), so the work grows with the folder and not with its square. On the 94-picture folder the
+step took under 0.1 s.
+
+```
+smriti-cli similar-shots <folder> [threshold] [window seconds, 0 = ignore time]
+```
+
 ## Not done
 
 - **DINOv2-base against DINOv3 ViT-B.** DINOv3 is under Meta's own licence and its files are

@@ -91,6 +91,11 @@ CREATE VIRTUAL TABLE events_fts USING fts5(title, summary, place,
 -- itself ('pictures') or of its caption ('captions'). owner_id is the asset id for both.
 -- kind is NULL for the spaces of the models on this PC.
 ALTER TABLE spaces ADD COLUMN kind TEXT;
+", "
+-- Similar shots: pictures taken moments apart that look alike. A set is named by the asset id
+-- of its first picture, as an event is.
+ALTER TABLE assets ADD COLUMN similar_id INTEGER;
+CREATE INDEX assets_similar ON assets(similar_id) WHERE similar_id IS NOT NULL;
 "];
 
 /// Held by the one process that writes an index. A second writer is refused.
@@ -874,6 +879,86 @@ impl IndexDb {
     }
 
     /// Replace the folder's events with these, in one transaction.
+    /// Every dated picture that is still there and has its whole-picture vector for search by
+    /// image, in the order taken: its id, when it was taken and the vector. What similar shots
+    /// are made of. With `vectors` false the vector is left empty, which is cheap.
+    pub fn dated_vectors(&self, vectors: bool, f: &mut dyn FnMut(i64, i64, Vec<f32>)) -> Result<()> {
+        let column = if vectors { "i.inst_vec" } else { "NULL" };
+        let mut q = self.db.prepare(&format!(
+            "SELECT a.id, a.taken_at, {column} FROM assets a JOIN items i ON i.asset_id = a.id AND i.obj_idx = -1
+             WHERE a.taken_at IS NOT NULL AND a.canonical_asset_id IS NULL AND i.inst_vec IS NOT NULL AND {PRESENT} ORDER BY a.taken_at, a.id"
+        ))?;
+        let mut rows = q.query([])?;
+        while let Some(r) = rows.next()? {
+            let bytes: Option<Vec<u8>> = r.get(2)?;
+            let vector = bytes.map(|b| b.as_chunks::<2>().0.iter().map(|c| half::f16::from_le_bytes(*c).to_f32()).collect()).unwrap_or_default();
+            f(r.get(0)?, r.get(1)?, vector);
+        }
+        Ok(())
+    }
+
+    /// One file that holds this picture, relative to the folder.
+    pub fn rel_path(&self, asset_id: i64) -> Result<Option<String>> {
+        Ok(self.db.query_row("SELECT MIN(rel_path) FROM files WHERE asset_id = ?1 AND missing = 0", [asset_id], |r| r.get(0))?)
+    }
+
+    /// Put the pictures into these sets of similar shots, and no others.
+    pub fn replace_similar(&mut self, sets: &[Vec<i64>]) -> Result<()> {
+        let tx = self.db.transaction()?;
+        tx.execute("UPDATE assets SET similar_id = NULL WHERE similar_id IS NOT NULL", [])?;
+        for set in sets {
+            let Some(first) = set.first() else { continue };
+            for id in set {
+                tx.execute("UPDATE assets SET similar_id = ?1 WHERE id = ?2", params![first, id])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// One page of the sets of similar shots, the newest set first. A set whose pictures were
+    /// deleted down to one is left out.
+    pub fn similar_sets(&self, offset: u32, limit: u32) -> Result<smriti_core::SimilarPage> {
+        let live = format!("a.similar_id IS NOT NULL AND a.width IS NOT NULL AND {PRESENT}");
+        let (total, pictures): (u32, u32) = self.db.query_row(
+            &format!("SELECT COUNT(*), COALESCE(SUM(n), 0) FROM (SELECT COUNT(*) n FROM assets a WHERE {live} GROUP BY a.similar_id HAVING n > 1)"),
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let mut ids = self.db.prepare(&format!("SELECT a.similar_id FROM assets a WHERE {live} GROUP BY a.similar_id HAVING COUNT(*) > 1 ORDER BY MIN(a.taken_at) DESC, a.similar_id DESC LIMIT ?1 OFFSET ?2"))?;
+        let ids: Vec<u32> = ids.query_map(params![limit, offset], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        let mut q = self.db.prepare(&format!(
+            "SELECT a.id, a.file_hash, a.width, a.height, a.taken_at, a.place_city, a.place_country,
+                    (SELECT MIN(f.rel_path) FROM files f WHERE f.asset_id = a.id AND f.missing = 0),
+                    (SELECT COUNT(*) FROM files f WHERE f.asset_id = a.id AND f.missing = 0)
+             FROM assets a WHERE a.similar_id = ?1 AND {live} ORDER BY a.taken_at, a.id"
+        ))?;
+        let mut sets = Vec::with_capacity(ids.len());
+        for id in ids {
+            let items = q
+                .query_map([id], |r| {
+                    let hash: String = r.get(1)?;
+                    let (city, country): (Option<String>, Option<String>) = (r.get(5)?, r.get(6)?);
+                    Ok(GalleryItem {
+                        asset_id: r.get(0)?,
+                        thumb: crate::thumb_path(&self.dir, &hash).to_string_lossy().into_owned(),
+                        width: r.get(2)?,
+                        height: r.get(3)?,
+                        taken_at: r.get::<_, Option<i64>>(4)?.map(|t| t as f64),
+                        place: match (city, country) {
+                            (Some(c), Some(k)) => Some(format!("{c}, {k}")),
+                            (c, k) => c.or(k),
+                        },
+                        rel_path: r.get(7)?,
+                        copies: r.get(8)?,
+                    })
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            sets.push(smriti_core::SimilarSet { id, items });
+        }
+        Ok(smriti_core::SimilarPage { total, pictures, sets })
+    }
+
     pub fn replace_events(&mut self, events: &[NewEvent]) -> Result<()> {
         let tx = self.db.transaction()?;
         tx.execute("DELETE FROM events", [])?;

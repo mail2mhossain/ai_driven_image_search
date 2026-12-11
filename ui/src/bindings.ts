@@ -44,7 +44,9 @@ export const commands = {
 	cancelIndexing: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("cancel_indexing", { id }, options),
 	/** The latest progress of every run started in this session. */
 	indexingStatus: (options?: InvokeOptions) => __TAURI_INVOKE<Progress_Serialize[]>("indexing_status", undefined, options),
+	/** One page of a folder's pictures, newest first. */
 	galleryPage: (id: string, offset: number, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<GalleryPage_Serialize>("gallery_page", { id, offset, limit }, options),
+	similarSets: (id: string, offset: number, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<SimilarPage_Serialize>("similar_sets", { id, offset, limit }, options),
 	/** Show a catalogued file in the system file manager. */
 	revealInExplorer: (id: string, relPath: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("reveal_in_explorer", { id, relPath }, options),
 	/**
@@ -1053,6 +1055,40 @@ export type Settings_Serialize = {
 	 *  folder. Changed only by moving the indexes, never by saving the settings.
 	 */
 	indexes_folder: string | null,
+};
+
+/**  One page of a folder's sets of similar shots, the newest set first. */
+export type SimilarPage = SimilarPage_Serialize | SimilarPage_Deserialize;
+
+/**  One page of a folder's sets of similar shots, the newest set first. */
+export type SimilarPage_Deserialize = {
+	/**  Sets in the folder, and the pictures in all of them. */
+	total: number,
+	pictures: number,
+	sets: SimilarSet_Deserialize[],
+};
+
+/**  One page of a folder's sets of similar shots, the newest set first. */
+export type SimilarPage_Serialize = {
+	/**  Sets in the folder, and the pictures in all of them. */
+	total: number,
+	pictures: number,
+	sets: SimilarSet_Serialize[],
+};
+
+/**  Pictures taken moments apart that look alike, in the order taken. */
+export type SimilarSet = SimilarSet_Serialize | SimilarSet_Deserialize;
+
+/**  Pictures taken moments apart that look alike, in the order taken. */
+export type SimilarSet_Deserialize = {
+	id: number,
+	items: GalleryItem_Deserialize[],
+};
+
+/**  Pictures taken moments apart that look alike, in the order taken. */
+export type SimilarSet_Serialize = {
+	id: number,
+	items: GalleryItem_Serialize[],
 };
 
 export type SkippedCount = {

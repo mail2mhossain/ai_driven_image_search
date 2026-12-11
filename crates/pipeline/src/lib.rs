@@ -288,9 +288,38 @@ pub fn index_folder(folder_id: &str, root: &Path, index_dir: &Path, options: &Op
             on_progress(&progress);
         })?;
     }
+    if !control.cancelled() {
+        similar_stage(&mut ix, &mut progress, on_progress).inspect_err(|e| {
+            progress.state = RunState::Failed;
+            progress.message = Some(format!("{e:#}"));
+            on_progress(&progress);
+        })?;
+    }
     progress.state = if control.cancelled() { RunState::Cancelled } else { RunState::Done };
     on_progress(&progress);
     Ok(progress)
+}
+
+/// Put pictures taken moments apart that look alike into sets of similar shots. Done again
+/// only when the dated pictures that have their vector are not the ones grouped last time.
+fn similar_stage(ix: &mut IndexDb, progress: &mut Progress, on_progress: &mut dyn FnMut(&Progress)) -> Result<()> {
+    use smriti_core::similar;
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(similar::VERSION.as_bytes());
+    ix.dated_vectors(false, &mut |id, at, _| {
+        hasher.update(&id.to_le_bytes());
+        hasher.update(&at.to_le_bytes());
+    })?;
+    let key = hasher.finalize().to_hex().to_string();
+    if ix.meta("similar_key")?.as_deref() == Some(&key) {
+        return Ok(());
+    }
+    progress.stage = Stage::Events;
+    on_progress(progress);
+    let mut grouper = similar::Grouper::default();
+    ix.dated_vectors(true, &mut |id, at, vector| grouper.push(id, at, vector))?;
+    ix.replace_similar(&grouper.finish())?;
+    ix.set_meta("similar_key", &key)
 }
 
 /// The models only a scan uses.

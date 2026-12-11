@@ -350,6 +350,47 @@ pub fn objects(ids: &str) -> Result<()> {
     Ok(())
 }
 
+/// How alike the whole pictures of a folder are, and the sets of similar shots a threshold
+/// and a time window would make of them. With a window of 0 the time is not looked at, which
+/// shows what the threshold alone lets through.
+pub fn similar(id: &str, min: Option<f32>, window: Option<i64>) -> Result<()> {
+    use smriti_core::similar::{Grouper, MIN_COSINE, WINDOW_SECONDS, cosine};
+    let store = AppStore::open(&smriti_platform::data_dir()?)?;
+    let ix = IndexDb::open(&store.index_dir(&store.folder(id)?.id))?;
+    let (min, window) = (min.unwrap_or(MIN_COSINE), window.unwrap_or(WINDOW_SECONDS));
+    let mut all: Vec<(i64, i64, Vec<f32>)> = Vec::new();
+    ix.dated_vectors(true, &mut |id, at, v| all.push((id, at, v)))?;
+    println!("{} dated pictures with a vector; threshold {min}, window {window} s", all.len());
+    if all.len() <= 3000 {
+        let mut pairs: Vec<(f32, i64, i64, i64)> = Vec::new();
+        for (i, a) in all.iter().enumerate() {
+            for b in &all[i + 1..] {
+                pairs.push((cosine(&a.2, &b.2), a.0, b.0, (b.1 - a.1).abs()));
+            }
+        }
+        pairs.sort_by(|x, y| y.0.total_cmp(&x.0));
+        let mut line = String::from("all pairs by likeness:");
+        for edge in [0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 0.6, 0.5] {
+            line += &format!("  >={edge}: {}", pairs.iter().filter(|p| p.0 >= edge).count());
+        }
+        println!("{line}  of {}", pairs.len());
+        for (c, a, b, gap) in pairs.iter().take(25) {
+            println!("  {c:.3}  {} | {}  ({gap} s apart)", ix.rel_path(*a)?.unwrap_or_default(), ix.rel_path(*b)?.unwrap_or_default());
+        }
+    }
+    let mut grouper = if window > 0 { Grouper::new(window, min) } else { Grouper::new(i64::MAX / 4, min) };
+    for (id, at, v) in all {
+        grouper.push(id, if window > 0 { at } else { 0 }, v);
+    }
+    let sets = grouper.finish();
+    println!("{} sets, {} pictures in them", sets.len(), sets.iter().map(Vec::len).sum::<usize>());
+    for set in sets.iter().take(40) {
+        let names: Vec<String> = set.iter().map(|a| ix.rel_path(*a).map(|p| p.unwrap_or_default())).collect::<Result<_>>()?;
+        println!("  {}", names.join(", "));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

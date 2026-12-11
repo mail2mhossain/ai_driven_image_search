@@ -231,6 +231,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         commands::cancel_indexing,
         commands::indexing_status,
         commands::gallery_page,
+        commands::similar_sets,
         commands::reveal_in_explorer,
         commands::open_korpustech,
         commands::open_log_folder,

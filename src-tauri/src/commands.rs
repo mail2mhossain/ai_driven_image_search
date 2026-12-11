@@ -285,6 +285,12 @@ pub fn indexing_status(state: State<AppState>) -> Vec<Progress> {
 }
 
 #[tauri::command(async)]
+pub fn similar_sets(state: State<AppState>, id: String, offset: u32, limit: u32) -> Answer<smriti_core::SimilarPage> {
+    with_index(&state, &id, |ix| ix.similar_sets(offset, limit.min(200)))
+}
+
+/// One page of a folder's pictures, newest first.
+#[tauri::command(async)]
 pub fn gallery_page(state: State<AppState>, id: String, offset: u32, limit: u32) -> Answer<GalleryPage> {
     with_index(&state, &id, |ix| ix.gallery(offset, limit.min(1000)))
 }

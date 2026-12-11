@@ -1037,7 +1037,8 @@ margin of the Windows numbers.
 In rough order of value:
 
 1. "Similar photos" and burst grouping from the existing embeddings and pHash (events are
-   already in Phase 5).
+   already in Phase 5). **Done** as "Similar shots" in the Gallery: pictures taken within two
+   minutes that look alike. Measured on simulated repeat shots only; see TUNING_RESULTS.md.
 2. People search: face detection, embeddings and clustering, as its own pipeline.
 3. Ask-style search: an LLM plans the query, retrieval runs locally, a vision model reads the top
    results and answers. Built on the engine layer; slow, so it sits beside normal search.
