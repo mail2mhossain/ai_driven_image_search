@@ -36,13 +36,14 @@ Each folder added to Smriti gets its own index. The pictures stay where they are
 
 ### Adding and scanning
 
-Press **Add a folder** and choose the folder. The scan has several steps, shown on the folder's card:
+Press **Add a folder** and choose the folder. The scan has six steps. The folder's card names the one it is in:
 
 1. **Looking for pictures.** Every picture is listed and a small copy is made for the screen.
 2. **Preparing pictures for search by text.** After this step a picture can be found by words.
 3. **Finding the objects in each picture.** After this step search by image can find one object.
-4. **Describing each picture and reading the text in it.** A short description is written, and printed words are read. This is the slowest step. Search already works while it runs.
-5. **Sorting and grouping.** Pictures are sorted into photos, screenshots, documents and graphics, and grouped into events.
+4. **Sorting pictures into photos, screenshots, documents and graphics.** This takes a moment.
+5. **Describing each picture and reading the text in it.** A short description is written, and printed words are read. This is the slowest step. Search already works while it runs.
+6. **Grouping pictures into events.** Pictures taken close together in time are put into events.
 
 A scan can be paused with **Pause**, or ended with **Stop**. Nothing is lost: the next scan continues from where the last one ended. Closing Smriti during a scan is also safe.
 
@@ -64,7 +65,7 @@ Each time Smriti opens, it also checks every folder once, one after another, for
 
 While any scan runs, the top of the window shows the folder's name and a progress bar, on every screen. The bar shows the step the scan is in, so it fills more than once in a long scan. A click on it opens the Folders screen, which has the details.
 
-With the setting switched off, nothing is checked by itself: changes are found when **Scan again** is pressed.
+With the setting switched off, nothing is checked by itself: changes are found when **Scan now** is pressed.
 
 ### A folder that is not there
 

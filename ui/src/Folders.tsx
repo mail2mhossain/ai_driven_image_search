@@ -57,7 +57,7 @@ export default function Folders(props: Props) {
             <span className="font-semibold">Keep the indexes up to date</span>
             <span className="block text-soft">
               Each time Smriti opens it checks these folders for pictures added, changed or deleted while it was closed. While it is open it watches them, and scans one again a few seconds after pictures in it are added, changed, moved or deleted. Such a scan uses the models on this PC only; pictures go to
-              an API only in a scan started here. Off: a folder is scanned when Scan again is pressed.
+              an API only in a scan started here. Off: a folder is scanned when Scan now is pressed.
             </span>
           </span>
         </label>
