@@ -165,7 +165,10 @@ On a Windows PC with Rust (stable), Node.js and the Tauri CLI (`cargo install ta
 
 1. Put Microsoft's DirectML build of ONNX Runtime 1.24 (`onnxruntime.dll`, `DirectML.dll`,
    `onnxruntime_providers_shared.dll`) in `third_party/onnxruntime-directml/`. The installer
-   carries these three files.
+   carries these three files. Put the four Visual C++ runtime files ONNX Runtime needs (`msvcp140.dll`,
+   `msvcp140_1.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`, from Visual Studio's
+   `VC\Redist\MSVC\<version>\x64\Microsoft.VC143.CRT`) in `third_party/vcruntime/`: the installer
+   carries them too, so a PC without the Visual C++ Redistributable can run the models.
 2. Make the place table. From <https://download.geonames.org/export/dump/> put
    `cities1000.txt` (from the zip), `admin1CodesASCII.txt` and `countryInfo.txt` in
    `third_party/geonames/raw/`, and the unpacked `alternatenames/BD.zip` and `IN.zip` in

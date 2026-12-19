@@ -509,6 +509,8 @@ export const bn: Record<string, string> = {
   "the boxes": "বাক্স",
   "the order": "ক্রম",
   "the query": "খোঁজের কথা",
+  "Describer (Florence-2)": "বিবরণ লেখার মডেল (Florence-2)",
+  "Query translator (opus-mt, Bengali to English)": "খোঁজের কথার অনুবাদক (opus-mt, বাংলা থেকে ইংরেজি)",
   "the picture model on this PC": "এই কম্পিউটারের ছবির মডেল",
   "the caption model on this PC": "এই কম্পিউটারের বিবরণের মডেল",
   "has not been built in every folder searched": "খোঁজা প্রতিটি ফোল্ডারে তৈরি হয়নি",
@@ -591,6 +593,7 @@ export const bnPatterns: [RegExp, string | ((m: RegExpExecArray) => string)][] =
   [/^(.+) could not be checked \((.*)\), so (.+) answered\.$/, (m) => `${b(m[1])} পরীক্ষা করা যায়নি (${b(m[2])}), তাই উত্তর দিয়েছে ${b(m[3])}।`],
   [/^(.+) So (the (?:picture|caption) model on this PC) answered in place of (.+)\.$/, (m) => `${b(m[1])} তাই ${b(m[3])}-এর বদলে উত্তর দিয়েছে ${b(m[2])}।`],
   [/^(.+?) ((?:has not been built|was built with|is not complete|has not been made ready).+), so (.+) answered\.$/, (m) => `${b(m[1])} ${b(m[2])}, তাই উত্তর দিয়েছে ${b(m[3])}।`],
+  [/^Not enough free memory to load (.+)\. Close other programs; it is tried again by itself\.$/, (m) => `${b(m[1])} চালু করার মতো যথেষ্ট খালি মেমোরি নেই। অন্য প্রোগ্রাম বন্ধ করা দরকার; এটি নিজে থেকেই আবার চেষ্টা করা হয়।`],
   // What an API answered.
   [/^(.+?\.) It said: (.*)$/, (m) => `${b(m[1])} সেটি বলেছে: ${m[2]}`],
   [/^(.+) did not accept the key\.$/, (m) => `${m[1]} কী-টি গ্রহণ করেনি।`],

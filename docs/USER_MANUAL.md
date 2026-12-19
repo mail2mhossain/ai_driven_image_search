@@ -231,6 +231,8 @@ What is sent, when an API is chosen:
 
 **Starting Smriti again does not open a second window.** Only one copy of Smriti runs at a time, so that two copies never write the same index. A second start brings the window that is already open to the front.
 
+**"Not enough free memory to load" a model.** Other programs have used up the PC's memory. Close some of them, a browser with many tabs above all. Smriti tries the model again by itself within half a minute; it does not need to be restarted.
+
 **The first search is slow.** The models are loaded at the first search after the app starts. Later searches are faster.
 
 **A picture that is in the folder is not found.** Look at the notes above the results and at the folder's card: the scan may not have reached it yet. Press **Scan now**. A picture added while Smriti was closed is found by the next scan.

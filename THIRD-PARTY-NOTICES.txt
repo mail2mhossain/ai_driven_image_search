@@ -13,6 +13,12 @@ ONNX Runtime (onnxruntime.dll, onnxruntime_providers_shared.dll) - MIT
 DirectML (DirectML.dll) - Microsoft DirectML License (redistributable)
   Copyright (c) Microsoft Corporation. https://github.com/microsoft/DirectML
 
+Microsoft Visual C++ runtime (msvcp140.dll, msvcp140_1.dll, vcruntime140.dll,
+vcruntime140_1.dll) - Microsoft Visual Studio redistributable code
+  Copyright (c) Microsoft Corporation. ONNX Runtime needs these files; they
+  are placed beside the program so that a PC without the Visual C++
+  Redistributable can run it. https://visualstudio.microsoft.com/license-terms/
+
 Place names (places.tsv) - Creative Commons Attribution 4.0 (CC BY 4.0)
   Made from the GeoNames geographical database, https://www.geonames.org.
   The table was cut down to towns of 1,000 people or more, with their

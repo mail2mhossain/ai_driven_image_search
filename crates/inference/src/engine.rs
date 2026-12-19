@@ -308,8 +308,19 @@ impl Engine {
 struct Worker {
     shared: Arc<Shared>,
     models: HashMap<Kind, Model>,
-    /// Models that failed to load: not tried again on every picture.
-    failed: HashMap<Kind, String>,
+    /// Models that failed to load: not tried again on every picture. One that failed for
+    /// want of memory has the time it may be tried again, since memory comes back.
+    failed: HashMap<Kind, (String, Option<std::time::Instant>)>,
+}
+
+/// How long a model that found no memory waits before it is tried again.
+const MEMORY_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Whether a load failed because Windows or the graphics card had no memory to give.
+/// "bad allocation" is what ONNX Runtime says when the PC's memory is used up.
+pub fn out_of_memory(error: &str) -> bool {
+    let e = error.to_lowercase();
+    ["bad allocation", "bad_alloc", "out of memory", "not enough memory", "outofmemory", "8007000e", "not enough storage", "paging file is too small", "failed to allocate memory"].iter().any(|w| e.contains(w))
 }
 
 impl Worker {
@@ -439,8 +450,10 @@ impl Worker {
     /// first; if it fails to load there, or loads and fails the self-test, the processor
     /// takes over and Settings says so.
     fn model(&mut self, kind: Kind) -> Result<&mut Model> {
-        if let Some(message) = self.failed.get(&kind) {
-            bail!("{message}");
+        match self.failed.get(&kind) {
+            Some((_, Some(again))) if std::time::Instant::now() >= *again => drop(self.failed.remove(&kind)),
+            Some((message, _)) => bail!("{message}"),
+            None => {}
         }
         if !self.models.contains_key(&kind) {
             self.set_status(kind, "loading", None, None, None);
@@ -450,8 +463,15 @@ impl Worker {
                     self.models.insert(kind, model);
                 }
                 Err(e) => {
-                    self.set_status(kind, "failed", None, None, Some(format!("{e:#}")));
-                    self.failed.insert(kind, format!("{e:#}"));
+                    let raw = format!("{e:#}");
+                    if out_of_memory(&raw) {
+                        let message = format!("Not enough free memory to load {}. Close other programs; it is tried again by itself.", kind.label());
+                        self.set_status(kind, "failed", None, None, Some(message.clone()));
+                        self.failed.insert(kind, (message.clone(), Some(std::time::Instant::now() + MEMORY_RETRY)));
+                        bail!("{message}");
+                    }
+                    self.set_status(kind, "failed", None, None, Some(raw.clone()));
+                    self.failed.insert(kind, (raw, None));
                     return Err(e);
                 }
             }
@@ -462,6 +482,12 @@ impl Worker {
     fn load(&mut self, kind: Kind) -> Result<(Model, Device, Option<bool>, Option<String>)> {
         let c = self.shared.config.clone();
         let file = Manifest::bundled().file(kind.id(), c.profile)?;
+        // SMRITI_FAIL_MEMORY=<model id> makes that model's first load in this run fail as it
+        // does when the PC's memory is used up: the way to see the message and the retry.
+        static FAILED_ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if std::env::var("SMRITI_FAIL_MEMORY").is_ok_and(|v| v == kind.id()) && !FAILED_ONCE.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            bail!("load {}: bad allocation", file.local);
+        }
         let reference = references().get(&file.sha256);
         let devices: &[Device] = if c.use_gpu && file.prefers_gpu() && self.runtime()?.gpu_provider { &[Device::Gpu, Device::Cpu] } else { &[Device::Cpu] };
         let mut note = None;
@@ -525,4 +551,15 @@ impl Worker {
 fn references() -> &'static HashMap<String, Vec<f32>> {
     static REFERENCES: std::sync::OnceLock<HashMap<String, Vec<f32>>> = std::sync::OnceLock::new();
     REFERENCES.get_or_init(|| serde_json::from_str(include_str!("../selftest.json")).unwrap_or_default())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_memory_failure_is_told_from_other_failures() {
+        assert!(super::out_of_memory("load D:\\models\\text_model_fp16.onnx: Load model from D:\\models/text_model_fp16.onnx failed:bad allocation"));
+        assert!(super::out_of_memory("Exception during initialization: 8007000E Not enough memory resources are available"));
+        assert!(!super::out_of_memory("Protobuf parsing failed."));
+        assert!(!super::out_of_memory("The model files are not downloaded yet."));
+    }
 }
