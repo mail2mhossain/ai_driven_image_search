@@ -8,8 +8,8 @@ This manual is also inside the app: press **F1** on any screen, or choose **Help
 
 ## Quick start
 
-1. Start Smriti. The first time, it offers to download its models. Press the **Download** button and wait for it to finish. This needs the internet once.
-2. Open **Folders** and press **Add a folder**. Choose a folder of pictures. Smriti starts scanning it at once.
+1. Start Smriti. The first time, it opens on a welcome screen that offers to download its models. Press **Download the models**. This needs the internet once.
+2. Press **Add a folder**, on the welcome screen while the download runs or on the **Folders** screen at any time. Choose a folder of pictures. Smriti starts scanning it at once.
 3. Open **Search**. Type what a picture shows, for example *a boat on a river at sunset* or *নদীর ধারে নৌকা*, and press **Search**.
 
 Search works as soon as the first pictures are scanned. The rest of the folder is added while the scan goes on.
@@ -28,7 +28,11 @@ Smriti reads JPEG, PNG, BMP, WebP and HEIC pictures. Camera RAW files and videos
 
 ## The first start
 
-Until the models are on the PC, the Search screen shows **Search needs its models** with the size of the download. The download can be stopped and continued later; it carries on from where it was.
+The first time Smriti starts, it opens on a welcome screen. It shows the set of models suggested for the PC, Standard or Light, and a button, **Download the models**, with the size of the download. The download can be stopped and continued later; it carries on from where it was.
+
+Once the download has started, the same screen offers **Add a folder**, so a folder can be chosen without waiting. Smriti lists that folder's pictures at once. When the models have arrived it scans the folder again by itself, and that prepares the pictures for search.
+
+**Later** closes the welcome screen without downloading. Until the models are on the PC, the Search and Folders screens show **Search needs its models** with the same download button. The welcome screen is shown only while no folder is added and the models are missing.
 
 Smriti suggests a set of models for the PC, Standard or Light. To change it, open **Settings**, then **Models**. A folder is indexed with one set. After a change, the next scan of a folder prepares its pictures for search by text again. The objects found and the descriptions are kept.
 

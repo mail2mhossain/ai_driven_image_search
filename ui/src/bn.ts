@@ -258,6 +258,20 @@ export const bn: Record<string, string> = {
   "Deleting…": "মোছা হচ্ছে…",
   "The model files were deleted.": "মডেল ফাইলগুলো মুছে ফেলা হয়েছে।",
   "suggested for this PC": "এই কম্পিউটারের জন্য প্রস্তাবিত",
+  // The first start.
+  "Welcome to Smriti": "স্মৃতিতে স্বাগত",
+  "Smriti finds pictures by what they show. The models that do this run on this PC, so pictures and searches never leave it. They are downloaded once, and then need no internet.":
+    "ছবিতে যা আছে তা দিয়ে স্মৃতি ছবি খুঁজে দেয়। যে মডেলগুলো এই কাজ করে সেগুলো এই কম্পিউটারেই চলে, তাই ছবি বা খোঁজ কিছুই এই কম্পিউটারের বাইরে যায় না। মডেলগুলো একবারই নামাতে হয়, তারপর আর ইন্টারনেট লাগে না।",
+  "First, the models": "প্রথমে, মডেল",
+  "The models are on this PC.": "মডেলগুলো এই কম্পিউটারে আছে।",
+  "Download the models ({size})": "মডেল নামানো ({size})",
+  "Later": "পরে",
+  "Later, the download is under Settings, Models.": "পরে নামাতে চাইলে: সেটিংস, মডেল।",
+  "Now, a folder of pictures": "এবার, ছবির একটি ফোল্ডার",
+  "Meanwhile, a folder of pictures": "এর ফাঁকে, ছবির একটি ফোল্ডার",
+  "Smriti reads the folder once and builds its index. Pictures stay where they are.": "স্মৃতি ফোল্ডারটি একবার পড়ে তার সূচি তৈরি করে। ছবি যেখানে আছে সেখানেই থাকে।",
+  "Smriti lists the folder's pictures now, and prepares them for search by itself when the models have arrived. Pictures stay where they are.":
+    "স্মৃতি এখন ফোল্ডারের ছবিগুলোর তালিকা করে রাখে, আর মডেল এসে গেলে নিজে থেকেই সেগুলো খোঁজার জন্য প্রস্তুত করে। ছবি যেখানে আছে সেখানেই থাকে।",
   "ready on the graphics card": "গ্রাফিক্স কার্ডে প্রস্তুত",
   "ready on the processor": "প্রসেসরে প্রস্তুত",
   ", check passed": ", পরীক্ষায় উত্তীর্ণ",

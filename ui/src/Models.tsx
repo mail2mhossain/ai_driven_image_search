@@ -54,7 +54,7 @@ export function ModelDownload({ state, compact }: { state: ModelsState; compact?
             <div className="h-full bg-accent" style={{ width: `${percent}%` }} />
           </div>
           <p className="mt-1 text-soft">
-            {download.file || t("Starting")} · {t("{done} of {total}", { done: bytes(download.done_bytes), total: bytes(download.total_bytes) })}
+            {download.file ? said(download.file) : t("Starting")} · {t("{done} of {total}", { done: bytes(download.done_bytes), total: bytes(download.total_bytes) })}
           </p>
         </div>
       )}

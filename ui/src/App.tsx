@@ -12,10 +12,11 @@ import icon from "./icon.png";
 import { useModels } from "./Models";
 import Search from "./Search";
 import SettingsScreen from "./Settings";
+import Welcome from "./Welcome";
 
-type Screen = "search" | "gallery" | "folders" | "settings" | "help";
+type Screen = "search" | "gallery" | "folders" | "settings" | "help" | "welcome";
 /** The part of the manual that F1 opens on each screen. */
-const HELP_FOR: Record<Screen, string> = { search: "searching-by-text", gallery: "gallery", folders: "folders", settings: "settings", help: "" };
+const HELP_FOR: Record<Screen, string> = { search: "searching-by-text", gallery: "gallery", folders: "folders", settings: "settings", help: "", welcome: "the-first-start" };
 
 export default function App() {
   const lang = useLanguage();
@@ -47,10 +48,16 @@ export default function App() {
     commands.indexingStatus().then((all) => setProgress(Object.fromEntries(all.map((p) => [p.folder_id, p]))));
   }, [refreshFolders]);
 
-  // With no folder yet, the Folders screen is where the user starts.
+  // With no folder yet, the Folders screen is where the user starts; on a first start, with
+  // the models still to download, the welcome screen comes before it.
+  const greeted = useRef(false);
+  const modelsKnown = models.models !== null;
   useEffect(() => {
-    if (folders?.length === 0) setScreen("folders");
-  }, [folders]);
+    if (!folders || !modelsKnown || folders.length > 0) return;
+    const first = !greeted.current && (models.models?.missing_bytes ?? 0) > 0 && !localStorage.getItem("welcomed");
+    greeted.current = true;
+    setScreen((now) => (first ? "welcome" : now === "welcome" ? now : "folders"));
+  }, [folders, modelsKnown]);
 
   const selected = folders?.find((f) => f.id === settings?.selected_folder) ?? folders?.[0] ?? null;
 
@@ -115,6 +122,21 @@ export default function App() {
     checkedAtStart.current = true;
     if (settings.watch_folders) checkAll(folders);
   }, [folders, settings, checkAll]);
+
+  // Folders added while the models were still arriving have only their pictures listed. When
+  // the download ends they are scanned again, which prepares them for search.
+  const downloadState = models.download?.state;
+  const wasDownloading = useRef(false);
+  useEffect(() => {
+    if (downloadState === "running") wasDownloading.current = true;
+    else if (downloadState === "done" && wasDownloading.current && folders) {
+      wasDownloading.current = false;
+      const idle = folders.filter((f) => !f.missing && !active(progressNow.current[f.id]));
+      for (const f of folders) if (active(progressNow.current[f.id])) changedMeanwhile.current[f.id] = true;
+      toCheck.current = [...new Set([...toCheck.current, ...idle.map((f) => f.id)])];
+      checkNext.current();
+    }
+  }, [downloadState, folders]);
 
   // The app watches the added folders. When one has changed on disk and the changes have
   // settled, it is scanned again; a scan finds new, moved, changed and deleted pictures.
@@ -275,6 +297,7 @@ export default function App() {
             }}
             onScan={scan}
             onProblem={setProblem}
+            models={models}
             watching={settings.watch_folders}
             onWatching={(on) =>
               commands.setSettings({ ...settings, watch_folders: on }).then((s) => {
@@ -283,6 +306,24 @@ export default function App() {
                 else toCheck.current = [];
               })
             }
+          />
+        )}
+        {screen === "welcome" && (
+          <Welcome
+            models={models}
+            settings={settings}
+            onSettings={(s) => commands.setSettings(s).then(setSettings).then(models.refresh)}
+            onAdded={(id) => {
+              localStorage.setItem("welcomed", "1");
+              refreshFolders();
+              scan(id);
+              setScreen("folders");
+            }}
+            onLater={() => {
+              localStorage.setItem("welcomed", "1");
+              setScreen("folders");
+            }}
+            onProblem={setProblem}
           />
         )}
         {screen === "help" && <Help section={helpSection} />}

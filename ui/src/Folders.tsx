@@ -4,6 +4,7 @@ import { commands, type DescribePlan, type FileError, type FolderStats, type Fol
 import { active, bytes, count, skippedLabel, stagePercent, when } from "./format";
 import { digits, rich, said, t } from "./i18n";
 import IndexesPlace from "./IndexesPlace";
+import { ModelDownload, type ModelsState } from "./Models";
 
 type Props = {
   folders: Folder[];
@@ -14,12 +15,13 @@ type Props = {
   onSelect: (id: string) => void;
   onScan: (id: string, overLimit?: boolean) => void;
   onProblem: (message: string) => void;
+  models: ModelsState;
   watching: boolean;
   onWatching: (on: boolean) => void;
   onIndexesMoved: () => void;
 };
 
-const pickFolder = () => open({ directory: true, multiple: false, title: t("Choose a folder of pictures") });
+export const pickFolder = () => open({ directory: true, multiple: false, title: t("Choose a folder of pictures") });
 
 export default function Folders(props: Props) {
   const { folders, onChanged, onScan, onProblem } = props;
@@ -52,6 +54,7 @@ export default function Folders(props: Props) {
             {t("Add a folder")}
           </button>
         </div>
+        <ModelDownload state={props.models} compact />
         <label className="flex cursor-pointer items-start gap-3">
           <input type="checkbox" className="mt-1 accent-accent" checked={props.watching} onChange={(e) => props.onWatching(e.target.checked)} />
           <span>
