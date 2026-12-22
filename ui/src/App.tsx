@@ -9,7 +9,7 @@ import Gallery from "./Gallery";
 import Help from "./Help";
 import { setLanguage, t, useLanguage, said } from "./i18n";
 import icon from "./icon.png";
-const mark = "/korpustech-mark.png"; // the icon of the full logo, so it matches Settings, About
+import logo from "./korpustech-logo.png";
 import { useModels } from "./Models";
 import Search from "./Search";
 import SettingsScreen from "./Settings";
@@ -337,10 +337,9 @@ export default function App() {
         <button
           onClick={() => commands.openKorpustech().catch((e) => setProblem(String(e)))}
           title={t("Open korpustech.com in the browser")}
-          className="inline-flex items-center gap-1 align-middle font-semibold text-accent hover:underline"
+          className="inline-block rounded align-middle focus-visible:outline-2 focus-visible:outline-accent"
         >
-          <img src={mark} alt="" className="h-6 w-6" draggable={false} />
-          KorpusTech
+          <img src={logo} alt="KorpusTech" width={120} height={24} draggable={false} />
         </button>
       </footer>
     </div>
