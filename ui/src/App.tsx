@@ -1,3 +1,4 @@
+import { getVersion } from "@tauri-apps/api/app";
 import { Channel } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -21,6 +22,10 @@ const HELP_FOR: Record<Screen, string> = { search: "searching-by-text", gallery:
 
 export default function App() {
   const lang = useLanguage();
+  const [version, setVersion] = useState("");
+  useEffect(() => {
+    getVersion().then(setVersion).catch(() => {});
+  }, []);
   const [screen, setScreen] = useState<Screen>("search");
   const [eventToOpen, setEventToOpen] = useState<string | null>(null); // an event chosen in the Gallery
   const [folders, setFolders] = useState<Folder[] | null>(null);
@@ -332,7 +337,10 @@ export default function App() {
       </main>
 
       {/* Required on every screen: it lives in the frame, outside <main>. */}
-      <footer className="border-t border-line bg-panel px-4 py-1.5 text-center text-sm text-soft">
+      {/* The name and version on the left, as in Dobhashi; Powered by KorpusTech in the middle. */}
+      <footer className="grid grid-cols-[1fr_auto_1fr] items-center border-t border-line bg-panel px-4 py-1.5 text-sm text-soft">
+        <span className="justify-self-start text-xs">{version && (lang === "bn" ? `স্মৃতি ${digits(version)}` : `Smriti ${version}`)}</span>
+        <span>
         Powered by{" "}
         <button
           onClick={() => commands.openKorpustech().catch((e) => setProblem(String(e)))}
@@ -341,6 +349,8 @@ export default function App() {
         >
           <img src={logo} alt="KorpusTech" width={120} height={24} draggable={false} />
         </button>
+        </span>
+        <span />
       </footer>
     </div>
   );
