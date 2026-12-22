@@ -1,4 +1,5 @@
 import { getVersion } from "@tauri-apps/api/app";
+import logo from "./korpustech-logo.png";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState } from "react";
 import {
@@ -497,6 +498,13 @@ export default function SettingsScreen({
           {tab === "about" && (
             <section className="rounded-lg border border-line bg-panel p-4">
               <h2 className="text-base font-semibold">{t("About")}</h2>
+              <button
+                onClick={() => commands.openKorpustech()}
+                title={t("Open korpustech.com in the browser")}
+                className="mt-3 block rounded focus-visible:outline-2 focus-visible:outline-accent"
+              >
+                <img src={logo} alt="KorpusTech" width={200} height={40} draggable={false} />
+              </button>
               <p className="mt-2 text-lg">
                 স্মৃতি <span className="font-semibold">Smriti</span>{" "}
                 <span className="text-soft">
