@@ -9,7 +9,7 @@ import Gallery from "./Gallery";
 import Help from "./Help";
 import { setLanguage, t, useLanguage, said } from "./i18n";
 import icon from "./icon.png";
-const mark = "/korpustech-mark.svg";
+const mark = "/korpustech-mark.png"; // the icon of the full logo, so it matches Settings, About
 import { useModels } from "./Models";
 import Search from "./Search";
 import SettingsScreen from "./Settings";
@@ -339,7 +339,7 @@ export default function App() {
           title={t("Open korpustech.com in the browser")}
           className="inline-flex items-center gap-1 align-middle font-semibold text-accent hover:underline"
         >
-          <img src={mark} alt="" className="h-5 w-5" draggable={false} />
+          <img src={mark} alt="" className="h-6 w-6" draggable={false} />
           KorpusTech
         </button>
       </footer>
